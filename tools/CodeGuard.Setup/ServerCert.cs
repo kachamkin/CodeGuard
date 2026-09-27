@@ -89,6 +89,13 @@ internal static class ServerCert
         return CngKey.Create(CngAlgorithm.Rsa, keyName, parameters);
     }
 
+    /// <summary>Выдаёт учётной записи доступ к ключу сервера в TPM (для службы не под LocalSystem).</summary>
+    public static void GrantKeyAccess(string keyName, System.Security.Principal.SecurityIdentifier account)
+    {
+        using var key = CngKey.Open(keyName, Tpm, CngKeyOpenOptions.MachineKey);
+        TpmKeyAccess.Grant(key, account);
+    }
+
     /// <summary>
     /// Удаляет сертификат сервера из LocalMachine\My и ключ из TPM. Возвращает KeyId удалённого ключа (hex)
     /// или null, если ключа не было — по нему вызывающий убирает и файл состояния сервера.

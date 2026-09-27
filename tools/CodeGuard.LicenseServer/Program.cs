@@ -19,6 +19,8 @@ var productsPath = GetOption(args, "--products") ?? Path.Combine(AppContext.Base
 var ttl = ParseSeconds(GetOption(args, "--ttl"), TimeSpan.FromMinutes(2));
 var port = int.TryParse(GetOption(args, "--port"), out var p) && p is > 0 and < 65536 ? p : 9773;
 var bindAny = args.Contains("--bind-any");
+var maxTotal = int.TryParse(GetOption(args, "--max-connections"), out var mt) && mt > 0 ? mt : 500;
+var maxPerAddress = int.TryParse(GetOption(args, "--max-per-address"), out var mpa) && mpa > 0 ? mpa : 50;
 
 if (!Directory.Exists(productsPath))
     return Fail("Каталог продуктов не найден: " + productsPath);
@@ -79,6 +81,7 @@ var catalog = new LicenseCatalog(licensesPath, vendorKey, serverKeyId, state);
 var options = new LicenseServerOptions
 {
     LicensesPath = licensesPath, LeaseTtl = ttl, Port = port, BindAny = bindAny,
+    MaxConnectionsTotal = maxTotal, MaxConnectionsPerAddress = maxPerAddress,
     ServerKeyId = serverKeyId, VendorKeyFingerprint = VendorKey.Fingerprint(vendorKey),
 };
 var products = new ProductCatalog(productsPath, certificate);

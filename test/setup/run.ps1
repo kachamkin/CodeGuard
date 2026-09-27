@@ -94,6 +94,8 @@ try {
     Check "server key is not exportable" (-not $exportable)
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     Check "service running" ($svc -and $svc.Status -eq "Running")
+    $startName = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").StartName
+    Check "service runs under a virtual account, not LocalSystem" ($startName -eq "NT SERVICE\$ServiceName") "$startName"
 
     $r = Try-Product
     Check "not activated: product is not served" ($r -is [string] -and $r -match "не активирован") "$r"

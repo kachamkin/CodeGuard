@@ -117,6 +117,12 @@ public sealed class LicenseServerOptions
     /// <summary>Слушать на всех интерфейсах (true) или только на localhost (false, по умолчанию).</summary>
     public bool BindAny { get; init; }
 
+    /// <summary>Максимум одновременных TCP-соединений (защита от исчерпания ресурсов).</summary>
+    public int MaxConnectionsTotal { get; init; } = 500;
+
+    /// <summary>Максимум одновременных соединений с одного адреса.</summary>
+    public int MaxConnectionsPerAddress { get; init; } = 50;
+
     /// <summary>KeyId сертификата сервера (hex): для него должен быть выпущен файл лицензий.</summary>
     public string ServerKeyId { get; init; } = string.Empty;
 

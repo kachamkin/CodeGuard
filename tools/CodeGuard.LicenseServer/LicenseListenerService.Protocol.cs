@@ -8,7 +8,7 @@ public sealed partial class LicenseListenerService
 {
     private const int MaxLine = 4096;
 
-    private async Task ServeAsync(Stream stream, string keyId, string remote, CancellationToken token)
+    private async Task ServeAsync(Stream stream, string keyId, string? clientCertError, string remote, CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
@@ -21,7 +21,7 @@ public sealed partial class LicenseListenerService
             switch (parts[0].ToUpperInvariant())
             {
                 case "GET" when parts.Length >= 3:
-                    await GetAsync(stream, keyId, parts[1], parts[2], remote, now, token);
+                    await GetAsync(stream, keyId, clientCertError, parts[1], parts[2], remote, now, token);
                     break;
                 case "RENEW" when parts.Length >= 2:
                     await WriteLineAsync(stream, Format(leases.Renew(parts[1], keyId, now)), token);
@@ -37,9 +37,16 @@ public sealed partial class LicenseListenerService
         }
     }
 
-    private async Task GetAsync(Stream stream, string keyId, string product, string clientId, string remote,
-        DateTimeOffset now, CancellationToken token)
+    private async Task GetAsync(Stream stream, string keyId, string? clientCertError, string product, string clientId,
+        string remote, DateTimeOffset now, CancellationToken token)
     {
+        if (clientCertError != null)
+        {
+            logger.LogWarning("{Remote}: отказ — {Error}", remote, clientCertError);
+            await WriteLineAsync(stream, "DENY\t" + Clean(clientCertError), token);
+            return;
+        }
+
         if (licenses.ActivationError != null)
         {
             await WriteLineAsync(stream, "DENY\tСервер лицензий не активирован", token);

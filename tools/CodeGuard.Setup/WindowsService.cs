@@ -76,8 +76,11 @@ internal static partial class WindowsService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseServiceHandle(IntPtr handle);
 
-    /// <summary>Создаёт службу (прежнюю с тем же именем сначала останавливает и удаляет).</summary>
-    public static void Install(string name, string displayName, string description, string commandLine)
+    /// <summary>
+    /// Создаёт службу (прежнюю с тем же именем сначала останавливает и удаляет). account — учётная запись
+    /// (например, "NT SERVICE\CodeGuardLicense", виртуальная, создаётся автоматически); null — LocalSystem.
+    /// </summary>
+    public static void Install(string name, string displayName, string description, string commandLine, string? account)
     {
         Remove(name);
 
@@ -85,7 +88,7 @@ internal static partial class WindowsService
         try
         {
             var service = CreateService(manager, name, displayName, ServiceAllAccess, ServiceWin32OwnProcess,
-                ServiceAutoStart, ServiceErrorNormal, commandLine, null, IntPtr.Zero, null, null, null);
+                ServiceAutoStart, ServiceErrorNormal, commandLine, null, IntPtr.Zero, null, account, null);
             if (service == IntPtr.Zero)
                 throw new Win32Exception(Marshal.GetLastPInvokeError(), "Не удалось создать службу " + name);
 

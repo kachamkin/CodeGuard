@@ -30,6 +30,7 @@
     <Variable Name="CG_MAXCONN" bal:Overridable="yes" />
     <Variable Name="CG_PORT" bal:Overridable="yes" />
     <Variable Name="CG_BINDANY" bal:Overridable="yes" />
+    <Variable Name="CG_LOCALSYSTEM" bal:Overridable="yes" />
 
     <Chain>
       <MsiPackage SourceFile="$(var.ProjectDir)..\CodeGuard.Installer\bin\$(var.Configuration)\CodeGuardLicenseServer.msi">
@@ -43,6 +44,7 @@
         <MsiProperty Name="CG_MAXCONN" Value="[CG_MAXCONN]" Condition="CG_MAXCONN" />
         <MsiProperty Name="CG_PORT" Value="[CG_PORT]" Condition="CG_PORT" />
         <MsiProperty Name="CG_BINDANY" Value="[CG_BINDANY]" Condition="CG_BINDANY" />
+        <MsiProperty Name="CG_LOCALSYSTEM" Value="[CG_LOCALSYSTEM]" Condition="CG_LOCALSYSTEM" />
       </MsiPackage>
     </Chain>
 

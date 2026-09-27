@@ -27,6 +27,8 @@
     <Property Id="CG_PORT" Value="9773" Secure="yes" />
     <!-- Флажок: пусто — только localhost, "1" — все интерфейсы -->
     <Property Id="CG_BINDANY" Secure="yes" />
+    <!-- Флажок: пусто — служба под виртуальной учётной записью (наименьшие права); "1" — под LocalSystem -->
+    <Property Id="CG_LOCALSYSTEM" Secure="yes" />
 
     <Feature Id="ServerFeature" Title="Сервер лицензий CodeGuard" Level="1" ConfigurableDirectory="INSTALLFOLDER">
       <ComponentGroupRef Id="ProductComponents" />
@@ -50,7 +52,7 @@
     <!-- Командная строка собирается из трёх частей: у одного SetProperty цель ограничена 255 символами (ICE03) -->
     <SetProperty Id="CG_ARGS1" Sequence="execute" Before="SetProvisionDeferred" Value="--subject &quot;[CG_SUBJECT]&quot;" />
     <SetProperty Id="CG_ARGS2" Sequence="execute" Before="SetProvisionDeferred" Value="--payload &quot;[CG_PAYLOAD]&quot; --product &quot;[CG_PRODUCT]&quot; --file-name &quot;[CG_FILENAME]&quot; --client-cer &quot;[CG_CLIENTCER]&quot;" />
-    <SetProperty Id="CG_ARGS3" Sequence="execute" Before="SetProvisionDeferred" Value="--licensed-to &quot;[CG_LICENSEDTO]&quot; --expires &quot;[CG_EXPIRES]&quot; --max-connections &quot;[CG_MAXCONN]&quot; --port &quot;[CG_PORT]&quot; --bind-any &quot;[CG_BINDANY]&quot; --service-name &quot;[CG_SERVICE]&quot;" />
+    <SetProperty Id="CG_ARGS3" Sequence="execute" Before="SetProvisionDeferred" Value="--licensed-to &quot;[CG_LICENSEDTO]&quot; --expires &quot;[CG_EXPIRES]&quot; --max-connections &quot;[CG_MAXCONN]&quot; --port &quot;[CG_PORT]&quot; --bind-any &quot;[CG_BINDANY]&quot; --local-system &quot;[CG_LOCALSYSTEM]&quot; --service-name &quot;[CG_SERVICE]&quot;" />
     <SetProperty Id="ProvisionDeferred" Sequence="execute" Before="ProvisionDeferred" Value="&quot;[#filSetup]&quot; provision [CG_ARGS1] [CG_ARGS2] [CG_ARGS3]" />
     <CustomAction Id="ProvisionDeferred" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64"
                   Execute="deferred" Impersonate="no" Return="check" />

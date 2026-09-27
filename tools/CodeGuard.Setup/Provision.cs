@@ -99,13 +99,50 @@ internal static class Provision
             " --port " + port +
             (bindAny ? " --bind-any" : string.Empty);
 
+        // Служба под виртуальной учётной записью (наименьшие права), а не LocalSystem; можно отключить --local-system 1
+        var underLocalSystem = options.Get("local-system") is "1" or "true";
+        var account = underLocalSystem ? null : "NT SERVICE\\" + serviceName;
+
         WindowsService.Install(serviceName, displayName,
-            "Сервер лицензий CodeGuard: выдаёт защищённые продукты клиентам по взаимному TLS.", command);
-        log.Info("Служба " + serviceName + " зарегистрирована (порт " + port + (bindAny ? ", все интерфейсы" : ", только localhost") + ")");
+            "Сервер лицензий CodeGuard: выдаёт защищённые продукты клиентам по взаимному TLS.", command, account);
+        log.Info("Служба " + serviceName + " зарегистрирована (порт " + port + (bindAny ? ", все интерфейсы" : ", только localhost") +
+            ", учётная запись " + (account ?? "LocalSystem") + ")");
+
+        if (account != null)
+        {
+            // Виртуальная учётка создана вместе со службой — теперь выдаём ей ровно нужный доступ
+            var sid = (System.Security.Principal.SecurityIdentifier)new System.Security.Principal.NTAccount(account)
+                .Translate(typeof(System.Security.Principal.SecurityIdentifier));
+            ServerCert.GrantKeyAccess(keyName, sid);
+            GrantRead(installDir, sid);                                 // exe, licenses.json, products, server.cer
+            GrantModify(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CodeGuard", "state"), sid);
+            log.Info("Учётной записи " + account + " выдан доступ к ключу TPM, каталогу установки и каталогу состояния");
+        }
 
         WindowsService.Start(serviceName, TimeSpan.FromSeconds(30));
         log.Info("Служба " + serviceName + " запущена");
         return 0;
+    }
+
+    private static void GrantRead(string path, System.Security.Principal.SecurityIdentifier sid) =>
+        Grant(path, sid, System.Security.AccessControl.FileSystemRights.ReadAndExecute);
+
+    private static void GrantModify(string path, System.Security.Principal.SecurityIdentifier sid)
+    {
+        Directory.CreateDirectory(path);
+        Grant(path, sid, System.Security.AccessControl.FileSystemRights.Modify);
+    }
+
+    private static void Grant(string path, System.Security.Principal.SecurityIdentifier sid,
+        System.Security.AccessControl.FileSystemRights rights)
+    {
+        var info = new DirectoryInfo(path);
+        var security = info.GetAccessControl();
+        security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(sid, rights,
+            System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+            System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+        info.SetAccessControl(security);
     }
 
     private static bool IsValidProductName(string product) =>
