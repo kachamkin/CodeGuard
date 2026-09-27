@@ -1,0 +1,85 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CodeGuard — внешняя компонента "1С:Предприятие 8" по технологии Native API, .NET NativeAOT.
+    Клиент сервера лицензий: получает продукт по взаимному TLS и пишет его во временный файл.
+    Защищаемых данных в DLL нет — одна сборка для всех продуктов и лицензиатов.
+
+    Сборка:             dotnet publish -c Release           (Release подписывается автоматически, см. Signing.targets)
+    Без подписи:        dotnet publish -c Release -p:SkipSigning=true
+    Результат:          dist\CodeGuard.zip (CodeGuard.dll + MANIFEST.XML)
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <OutputType>Library</OutputType>
+    <AssemblyName>CodeGuard</AssemblyName>
+    <RootNamespace>CodeGuard</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+
+    <!-- NativeAOT: нативная разделяемая библиотека без зависимости от .NET runtime -->
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <SelfContained>true</SelfContained>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EventSourceSupport>false</EventSourceSupport>
+
+    <!-- Оптимизация по размеру: вся криптография выполняется Windows (CNG), скорость управляемого кода
+         роли не играет. Size: 2,38 -> 2,01 МБ; без данных для стек-трейсов (они нигде не показываются): 1,82 МБ.
+         UseSystemResourceKeys экономит ещё 23 КБ ценой нечитаемых сообщений .NET — не включён. -->
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>false</StackTraceSupport>
+
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Company>Andrey Kachamkin</Company>
+    <Authors>Andrey Kachamkin</Authors>
+    <Product>CodeGuard AddIn for 1C:Enterprise</Product>
+    <Description>1C:Enterprise Native API external component: certificate-protected code container</Description>
+    <Copyright>Copyright © 2026 Andrey Kachamkin</Copyright>
+
+    <!-- Вложенные проекты, общий код сервера/упаковщика и тесты не входят в компоненту -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tools\**;shared\**;test\**;payload\**;dist\**</DefaultItemExcludes>
+
+    <!-- Подпись кода в Release — общая для решения, см. Signing.targets -->
+    <SignedBinaryName>CodeGuard.dll</SignedBinaryName>
+    <DistDir Condition="'$(DistDir)' == ''">$(MSBuildProjectDirectory)\dist</DistDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Иконка окна ввода пароля (генерируется assets\make-icon.ps1) -->
+    <EmbeddedResource Include="$(MSBuildProjectDirectory)\assets\CodeGuard.ico" LogicalName="CodeGuard.ico" Visible="false" Condition="Exists('$(MSBuildProjectDirectory)\assets\CodeGuard.ico')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="MANIFEST.XML" />
+    <None Include="README.md" />
+  </ItemGroup>
+
+  <!-- Подпись NativeAOT-DLL (только Release): цель SignPublishedBinary -->
+  <Import Project="$(MSBuildThisFileDirectory)Signing.targets" />
+
+  <!-- Упаковка в ZIP для ПодключитьВнешнююКомпоненту -->
+  <Target Name="PackAddIn" AfterTargets="Publish" DependsOnTargets="SignPublishedBinary">
+    <PropertyGroup>
+      <_NativeDll>$(PublishDir)CodeGuard.dll</_NativeDll>
+      <_Stage>$(IntermediateOutputPath)zipstage\</_Stage>
+    </PropertyGroup>
+
+    <Error Condition="!Exists('$(_NativeDll)')" Text="NativeAOT output not found: $(_NativeDll)" />
+
+    <RemoveDir Directories="$(_Stage)" />
+    <MakeDir Directories="$(_Stage);$(DistDir)" />
+    <Copy SourceFiles="$(_NativeDll);$(MSBuildProjectDirectory)\MANIFEST.XML" DestinationFolder="$(_Stage)" />
+    <Delete Files="$(DistDir)\CodeGuard.zip" />
+    <ZipDirectory SourceDirectory="$(_Stage)" DestinationFile="$(DistDir)\CodeGuard.zip" Overwrite="true" />
+    <Copy SourceFiles="$(_NativeDll);$(MSBuildProjectDirectory)\MANIFEST.XML" DestinationFolder="$(DistDir)" />
+    <Message Importance="high" Text="1C add-in package: $(DistDir)\CodeGuard.zip" />
+  </Target>
+
+</Project>

@@ -1,0 +1,54 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!--
+    Интерфейс: стандартный WixUI_InstallDir + свои диалоги между выбором каталога и подтверждением:
+      Welcome → License → InstallDir → CgCertDlg → CgPayloadDlg → CgLicenseDlg → VerifyReady
+    Кнопка «Далее» проверяет обязательные поля; при ошибке — CgErrorDlg с текстом из CG_ERRMSG.
+  -->
+  <Fragment>
+    <UI Id="CodeGuardUI">
+      <ui:WixUI Id="WixUI_InstallDir" />
+
+      <Dialog Id="CgErrorDlg" Width="270" Height="90" Title="!(loc.InstallDirDlg_Title)" NoMinimize="yes">
+        <Control Id="Icon" Type="Icon" X="15" Y="15" Width="24" Height="24" FixedSize="yes" IconSize="32" Text="!(loc.InvalidDirDlgIcon)" />
+        <Control Id="Text" Type="Text" X="48" Y="15" Width="210" Height="40" NoPrefix="yes" Text="[CG_ERRMSG]" />
+        <Control Id="OK" Type="PushButton" X="107" Y="63" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUIOK)">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
+      <!-- Каталог установки → сертификат -->
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="CgCertDlg" Order="10"
+               Condition="WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID=&quot;1&quot;" />
+
+      <!-- Сертификат -->
+      <Publish Dialog="CgCertDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" />
+      <Publish Dialog="CgCertDlg" Control="Next" Property="CG_ERRMSG" Value="Укажите имя сертификата сервера (например, CN=CodeGuard License Server)." Order="1"
+               Condition="CG_SUBJECT = &quot;&quot;" />
+      <Publish Dialog="CgCertDlg" Control="Next" Event="SpawnDialog" Value="CgErrorDlg" Order="2"
+               Condition="CG_SUBJECT = &quot;&quot;" />
+      <Publish Dialog="CgCertDlg" Control="Next" Event="NewDialog" Value="CgPayloadDlg" Order="3"
+               Condition="CG_SUBJECT &lt;&gt; &quot;&quot;" />
+
+      <!-- Продукт -->
+      <Publish Dialog="CgPayloadDlg" Control="Back" Event="NewDialog" Value="CgCertDlg" />
+      <Publish Dialog="CgPayloadDlg" Control="Next" Property="CG_ERRMSG" Value="Укажите путь к файлу и имя продукта." Order="1"
+               Condition="CG_PAYLOAD = &quot;&quot; OR CG_PRODUCT = &quot;&quot;" />
+      <Publish Dialog="CgPayloadDlg" Control="Next" Event="SpawnDialog" Value="CgErrorDlg" Order="2"
+               Condition="CG_PAYLOAD = &quot;&quot; OR CG_PRODUCT = &quot;&quot;" />
+      <Publish Dialog="CgPayloadDlg" Control="Next" Event="NewDialog" Value="CgLicenseDlg" Order="3"
+               Condition="CG_PAYLOAD &lt;&gt; &quot;&quot; AND CG_PRODUCT &lt;&gt; &quot;&quot;" />
+
+      <!-- Лицензия -->
+      <Publish Dialog="CgLicenseDlg" Control="Back" Event="NewDialog" Value="CgPayloadDlg" />
+      <Publish Dialog="CgLicenseDlg" Control="Next" Property="CG_ERRMSG" Value="Укажите путь к клиентскому сертификату (.cer) и порт службы." Order="1"
+               Condition="CG_CLIENTCER = &quot;&quot; OR CG_PORT = &quot;&quot;" />
+      <Publish Dialog="CgLicenseDlg" Control="Next" Event="SpawnDialog" Value="CgErrorDlg" Order="2"
+               Condition="CG_CLIENTCER = &quot;&quot; OR CG_PORT = &quot;&quot;" />
+      <Publish Dialog="CgLicenseDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3"
+               Condition="CG_CLIENTCER &lt;&gt; &quot;&quot; AND CG_PORT &lt;&gt; &quot;&quot;" />
+
+      <!-- Подтверждение ← лицензия -->
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="CgLicenseDlg" Order="10" Condition="NOT Installed" />
+    </UI>
+  </Fragment>
+</Wix>

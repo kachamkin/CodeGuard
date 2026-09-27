@@ -1,0 +1,42 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!--
+    Бутстрэппер (WiX Burn): упаковывает MSI сервера лицензий в один setup.exe.
+    Интерфейс — собственный мастер MSI (WixInternalUIBootstrapperApplication), как в ImageMagick.
+
+    Сборка: dotnet build tools\CodeGuard.Bootstrapper -c Release   (или из Visual Studio с HeatWave)
+    MSI собирается через ProjectReference (вместе со всеми его зависимостями).
+    Без подписи: -p:SkipSigning=true (и бинарники, и MSI, и setup.exe).
+  -->
+
+  <PropertyGroup>
+    <OutputType>Bundle</OutputType>
+    <OutputName>CodeGuardLicenseServerSetup</OutputName>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Bal.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Только для порядка сборки: сам MSI берётся по пути из Bundle.wxs -->
+    <ProjectReference Include="..\CodeGuard.Installer\CodeGuard.Installer.wixproj" />
+  </ItemGroup>
+
+  <!-- Подпись движка и пакета тем же сертификатом из хранилища, что и MSI/бинарники (см. Signing.targets) -->
+  <PropertyGroup>
+    <SignOutput Condition="'$(SkipSigning)' != 'true'">true</SignOutput>
+    <SigningThumbprint>27B2493A2D3CEE8D7F753BD80791DB265E58D31B</SigningThumbprint>
+    <SignToolPath>C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe</SignToolPath>
+  </PropertyGroup>
+  <Target Name="SignBundleEngine">
+    <Message Importance="high" Text="Signing bundle engine @(SignBundleEngine) (certificate from store)" />
+    <Exec Command="&quot;$(SignToolPath)&quot; sign /sha1 $(SigningThumbprint) /s My /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /q &quot;%(SignBundleEngine.FullPath)&quot;" />
+  </Target>
+  <Target Name="SignBundle">
+    <Message Importance="high" Text="Signing bundle @(SignBundle) (certificate from store)" />
+    <Exec Command="&quot;$(SignToolPath)&quot; sign /sha1 $(SigningThumbprint) /s My /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /q &quot;%(SignBundle.FullPath)&quot;" />
+  </Target>
+
+</Project>

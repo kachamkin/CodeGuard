@@ -1,0 +1,14 @@
+<Solution>
+  <Project Path="CodeGuard.csproj" />
+  <Project Path="tools/CodeGuard.Pack/CodeGuard.Pack.csproj" />
+  <Project Path="tools/CodeGuard.Obfuscator/CodeGuard.Obfuscator.csproj" />
+  <Project Path="tools/CodeGuard.LicenseServer/CodeGuard.LicenseServer.csproj" />
+  <Project Path="tools/CodeGuard.Setup/CodeGuard.Setup.csproj" />
+  <!-- MSI и setup.exe собираются только в Release: они публикуют NativeAOT-зависимости -->
+  <Project Path="tools/CodeGuard.Installer/CodeGuard.Installer.wixproj">
+    <Build Solution="Debug|*" Project="false" />
+  </Project>
+  <Project Path="tools/CodeGuard.Bootstrapper/CodeGuard.Bootstrapper.wixproj">
+    <Build Solution="Debug|*" Project="false" />
+  </Project>
+</Solution>

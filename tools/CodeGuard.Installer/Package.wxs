@@ -1,0 +1,120 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="CodeGuard License Server" Language="1049" Codepage="1251" Version="$(var.ProductVersion)"
+           Manufacturer="Andrey Kachamkin" UpgradeCode="6E9F4C1A-2B7D-4E3F-9A61-CE0D5B8F2A44"
+           InstallerVersion="500" Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="Установлена более новая версия [ProductName]." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="CodeGuardIcon" SourceFile="$(var.ProjectDir)..\..\assets\CodeGuard.ico" />
+    <Property Id="ARPPRODUCTICON" Value="CodeGuardIcon" />
+
+    <!-- Служба: имя фиксировано, чтобы удаление не зависело от введённых в UI значений -->
+    <Property Id="CG_SERVICE" Value="CodeGuardLicense" />
+
+    <!-- Ключ сервера создаётся в TPM: без TPM установка запрещена (CG_TPM ставит действие CheckTpm) -->
+    <Launch Condition="Installed OR CG_TPM" Message="Сервер лицензий CodeGuard устанавливается только на компьютер с TPM 2.0: ключ сервера создаётся в TPM и привязывает сервер к оборудованию. TPM на этом компьютере недоступен." />
+
+    <!-- Входные данные диалогов (публичные, передаются в отложенные действия) -->
+    <Property Id="CG_SUBJECT" Value="CN=CodeGuard License Server" Secure="yes" />
+    <Property Id="CG_PAYLOAD" Secure="yes" />
+    <Property Id="CG_PRODUCT" Secure="yes" />
+    <Property Id="CG_FILENAME" Secure="yes" />
+    <Property Id="CG_CLIENTCER" Secure="yes" />
+    <Property Id="CG_LICENSEDTO" Secure="yes" />
+    <Property Id="CG_EXPIRES" Secure="yes" />
+    <Property Id="CG_MAXCONN" Value="0" Secure="yes" />
+    <Property Id="CG_PORT" Value="9773" Secure="yes" />
+    <!-- Флажок: пусто — только localhost, "1" — все интерфейсы -->
+    <Property Id="CG_BINDANY" Secure="yes" />
+
+    <Feature Id="ServerFeature" Title="Сервер лицензий CodeGuard" Level="1" ConfigurableDirectory="INSTALLFOLDER">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+
+    <!-- Кнопки «Обзор…»: окно выбора файла (Actions\Actions.cpp) пишет путь в свойство из CG_BROWSE_PROPERTY -->
+    <Binary Id="CgActions" SourceFile="$(var.ActionsDll)" />
+    <CustomAction Id="CgBrowseFile" BinaryRef="CgActions" DllEntry="BrowseFile" Execute="immediate" Return="ignore" />
+    <CustomAction Id="CgCheckTpm" BinaryRef="CgActions" DllEntry="CheckTpm" Execute="immediate" Return="ignore" />
+    <InstallUISequence>
+      <Custom Action="CgCheckTpm" Before="LaunchConditions" Condition="NOT Installed" />
+    </InstallUISequence>
+
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <UIRef Id="CodeGuardUI" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.ProjectDir)License.rtf" />
+
+    <!-- Развёртывание сервера: ключ в TPM и сертификат, шифрование нагрузки, черновик licenses.json, служба.
+         WixQuietExec64 (util) берёт командную строку из CustomActionData — свойства с именем действия,
+         которое заполняется немедленным SetProperty (там все [СВОЙСТВА] и [#файл] уже раскрыты). -->
+    <!-- Командная строка собирается из трёх частей: у одного SetProperty цель ограничена 255 символами (ICE03) -->
+    <SetProperty Id="CG_ARGS1" Sequence="execute" Before="SetProvisionDeferred" Value="--subject &quot;[CG_SUBJECT]&quot;" />
+    <SetProperty Id="CG_ARGS2" Sequence="execute" Before="SetProvisionDeferred" Value="--payload &quot;[CG_PAYLOAD]&quot; --product &quot;[CG_PRODUCT]&quot; --file-name &quot;[CG_FILENAME]&quot; --client-cer &quot;[CG_CLIENTCER]&quot;" />
+    <SetProperty Id="CG_ARGS3" Sequence="execute" Before="SetProvisionDeferred" Value="--licensed-to &quot;[CG_LICENSEDTO]&quot; --expires &quot;[CG_EXPIRES]&quot; --max-connections &quot;[CG_MAXCONN]&quot; --port &quot;[CG_PORT]&quot; --bind-any &quot;[CG_BINDANY]&quot; --service-name &quot;[CG_SERVICE]&quot;" />
+    <SetProperty Id="ProvisionDeferred" Sequence="execute" Before="ProvisionDeferred" Value="&quot;[#filSetup]&quot; provision [CG_ARGS1] [CG_ARGS2] [CG_ARGS3]" />
+    <CustomAction Id="ProvisionDeferred" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64"
+                  Execute="deferred" Impersonate="no" Return="check" />
+
+    <!-- Удаление: остановить и удалить службу. Данные (продукты, лицензии, server.cer) убираются только при
+         удалении, не при обновлении версии: ключ в TPM тот же, подписанные лицензии остаются в силе.
+         Ключ в TPM остаётся — переустановка на этой машине сохранит server.cer у клиентов. -->
+    <SetProperty Id="CG_PURGE" Sequence="execute" Before="SetRemoveDeferred" Value="1" Condition="NOT UPGRADINGPRODUCTCODE" />
+    <SetProperty Id="RemoveDeferred" Sequence="execute" Before="RemoveDeferred" Value="&quot;[#filSetup]&quot; remove --service-name &quot;[CG_SERVICE]&quot; --purge &quot;[CG_PURGE]&quot;" />
+    <CustomAction Id="RemoveDeferred" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CgCheckTpm" Before="LaunchConditions" Condition="NOT Installed" />
+      <Custom Action="RemoveDeferred" Before="RemoveFiles" Condition="Installed AND (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="ProvisionDeferred" After="InstallFiles" Condition="NOT Installed" />
+    </InstallExecuteSequence>
+
+  </Package>
+
+  <Fragment>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="DirManufacturer" Name="Andrey Kachamkin">
+        <Directory Id="INSTALLFOLDER" Name="CodeGuard License Server">
+          <Directory Id="ProductsFolder" Name="products" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+  </Fragment>
+
+  <Fragment>
+    <ComponentGroup Id="ProductComponents">
+
+      <Component Id="ServiceFiles" Directory="INSTALLFOLDER" Guid="A6D1E2F3-1122-4A55-8C7B-9D0E1F2A3B4C" Bitness="always64">
+        <File Id="filServer" Name="CodeGuard.LicenseServer.exe" KeyPath="yes"
+              Source="$(var.ProjectDir)..\CodeGuard.LicenseServer\bin\$(var.Configuration)\net10.0\win-x64\publish\CodeGuard.LicenseServer.exe" />
+      </Component>
+
+      <Component Id="SetupTool" Directory="INSTALLFOLDER" Guid="B7E2F3A4-2233-4B66-9D8C-AE1F2A3B4C5D" Bitness="always64">
+        <File Id="filSetup" Name="CodeGuard.Setup.exe" KeyPath="yes"
+              Source="$(var.ProjectDir)..\CodeGuard.Setup\bin\$(var.Configuration)\net10.0\win-x64\publish\CodeGuard.Setup.exe" />
+      </Component>
+
+      <Component Id="ComponentPackage" Directory="INSTALLFOLDER" Guid="C8F3A4B5-3344-4C77-AE9D-BF2A3B4C5D6E" Bitness="always64">
+        <File Id="filZip" Name="CodeGuard.zip" KeyPath="yes"
+              Source="$(var.ProjectDir)..\..\dist\CodeGuard.zip" />
+      </Component>
+
+      <Component Id="Docs" Directory="INSTALLFOLDER" Guid="D9A4B5C6-4455-4D88-BFAE-C03B4C5D6E7F" Bitness="always64">
+        <File Id="filReadme" Name="README-server.md" KeyPath="yes"
+              Source="$(var.ProjectDir)..\CodeGuard.LicenseServer\README.md" />
+      </Component>
+
+      <!-- Каталог products. Сгенерированные при установке файлы убирает помощник (remove purge) — только при
+           удалении; пустые каталоги затем удаляет MSI -->
+      <Component Id="GeneratedData" Directory="INSTALLFOLDER" Guid="EAB5C6D7-5566-4E99-C0BF-D14C5D6E7F80" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="Software\Andrey Kachamkin\CodeGuard License Server" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <CreateFolder Directory="ProductsFolder" />
+        <RemoveFolder Id="rmProductsFolder" Directory="ProductsFolder" On="uninstall" />
+        <RemoveFolder Id="rmInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="rmManufacturerFolder" Directory="DirManufacturer" On="uninstall" />
+      </Component>
+
+    </ComponentGroup>
+  </Fragment>
+
+</Wix>

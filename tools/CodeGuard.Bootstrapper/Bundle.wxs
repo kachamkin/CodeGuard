@@ -1,0 +1,50 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
+
+  <!--
+    setup.exe сервера лицензий CodeGuard: внутри один MSI, интерфейс — его собственный мастер
+    (ключ сервера в TPM, защищаемый продукт, черновик первой лицензии, кнопки «Обзор…»).
+
+    Тихая установка: поля мастера передаются переменными пакета, в MSI они уходят, только если заданы
+    (иначе остаются значения по умолчанию из MSI):
+      CodeGuardLicenseServerSetup.exe /quiet CG_PAYLOAD=C:\src\Secret.epf ^
+        CG_PRODUCT=Secret CG_CLIENTCER=C:\certs\ivanov.cer CG_MAXCONN=5
+    Удаление: CodeGuardLicenseServerSetup.exe /uninstall [/quiet] или «Программы и компоненты».
+  -->
+
+  <Bundle Name="CodeGuard License Server" Version="1.0.0.0" Manufacturer="Andrey Kachamkin"
+          UpgradeCode="3B8E5D27-9C41-4F6A-B2D8-71E0A4C95F13"
+          IconSourceFile="$(var.ProjectDir)..\..\assets\CodeGuard.ico">
+
+    <BootstrapperApplication>
+      <bal:WixInternalUIBootstrapperApplication />
+    </BootstrapperApplication>
+
+    <!-- Поля мастера MSI для тихой установки -->
+    <Variable Name="CG_SUBJECT" bal:Overridable="yes" />
+    <Variable Name="CG_PAYLOAD" bal:Overridable="yes" />
+    <Variable Name="CG_PRODUCT" bal:Overridable="yes" />
+    <Variable Name="CG_FILENAME" bal:Overridable="yes" />
+    <Variable Name="CG_CLIENTCER" bal:Overridable="yes" />
+    <Variable Name="CG_LICENSEDTO" bal:Overridable="yes" />
+    <Variable Name="CG_EXPIRES" bal:Overridable="yes" />
+    <Variable Name="CG_MAXCONN" bal:Overridable="yes" />
+    <Variable Name="CG_PORT" bal:Overridable="yes" />
+    <Variable Name="CG_BINDANY" bal:Overridable="yes" />
+
+    <Chain>
+      <MsiPackage SourceFile="$(var.ProjectDir)..\CodeGuard.Installer\bin\$(var.Configuration)\CodeGuardLicenseServer.msi">
+        <MsiProperty Name="CG_SUBJECT" Value="[CG_SUBJECT]" Condition="CG_SUBJECT" />
+        <MsiProperty Name="CG_PAYLOAD" Value="[CG_PAYLOAD]" Condition="CG_PAYLOAD" />
+        <MsiProperty Name="CG_PRODUCT" Value="[CG_PRODUCT]" Condition="CG_PRODUCT" />
+        <MsiProperty Name="CG_FILENAME" Value="[CG_FILENAME]" Condition="CG_FILENAME" />
+        <MsiProperty Name="CG_CLIENTCER" Value="[CG_CLIENTCER]" Condition="CG_CLIENTCER" />
+        <MsiProperty Name="CG_LICENSEDTO" Value="[CG_LICENSEDTO]" Condition="CG_LICENSEDTO" />
+        <MsiProperty Name="CG_EXPIRES" Value="[CG_EXPIRES]" Condition="CG_EXPIRES" />
+        <MsiProperty Name="CG_MAXCONN" Value="[CG_MAXCONN]" Condition="CG_MAXCONN" />
+        <MsiProperty Name="CG_PORT" Value="[CG_PORT]" Condition="CG_PORT" />
+        <MsiProperty Name="CG_BINDANY" Value="[CG_BINDANY]" Condition="CG_BINDANY" />
+      </MsiPackage>
+    </Chain>
+
+  </Bundle>
+</Wix>

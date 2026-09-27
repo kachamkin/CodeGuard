@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <!--
+    Сервер лицензий CodeGuard — служба Windows, которая выдаёт и учитывает аренду подключений
+    (то, что компонента при извлечении проверить не может: число одновременных подключений).
+    Лицензии описаны в licenses.json по KeyId сертификата (тот же идентификатор, что в ресурсе).
+    Запуск, самопроверка и установка службой описаны в README.md.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RootNamespace>CodeGuard.LicenseServer</RootNamespace>
+    <AssemblyName>CodeGuard.LicenseServer</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+
+    <!-- NativeAOT: один нативный exe, установленный .NET Runtime не нужен -->
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+
+    <!-- Подпись exe в Release тем же сертификатом, что и компонента (общий Signing.targets) -->
+    <SignedBinaryName>CodeGuard.LicenseServer.exe</SignedBinaryName>
+
+    <!--
+      Открытый ключ производителя для проверки подписи licenses.json — встраивается в exe.
+      Пара ключей: CodeGuard.Pack newvendorkey (vendor.key держать у себя, в сервер попадает только vendor.pub).
+      Другой ключ (например, в тестах): -p:VendorPublicKeyFile=путь
+    -->
+    <VendorPublicKeyFile Condition="'$(VendorPublicKeyFile)' == ''">$(MSBuildProjectDirectory)\..\..\keys\vendor.pub</VendorPublicKeyFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(VendorPublicKeyFile)" LogicalName="vendor.pub" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="CheckVendorKey" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(VendorPublicKeyFile)')"
+           Text="Нет открытого ключа производителя: $(VendorPublicKeyFile). Создайте пару: CodeGuard.Pack newvendorkey --out keys\vendor (vendor.key храните у себя)." />
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Формат файла продукта общий с упаковщиком -->
+    <Compile Include="..\..\shared\PayloadFormat.cs" Link="Shared\PayloadFormat.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="licenses.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="$(MSBuildThisFileDirectory)..\..\Signing.targets" />
+
+</Project>

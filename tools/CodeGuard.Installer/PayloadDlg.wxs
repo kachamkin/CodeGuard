@@ -1,0 +1,38 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Полезная нагрузка: файл, который будет зашифрован на сертификат сервера и выдаваться клиентам -->
+  <Fragment>
+    <UI>
+      <Dialog Id="CgPayloadDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Защищаемый продукт" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="300" Height="15" Transparent="yes" NoPrefix="yes" Text="Файл шифруется на сертификат сервера и хранится в каталоге products." />
+
+        <Control Id="PayloadLabel" Type="Text" X="20" Y="55" Width="330" Height="10" Text="Полный путь к файлу (обработка .epf или любой другой):" />
+        <Control Id="Payload" Type="Edit" X="20" Y="67" Width="260" Height="17" Property="CG_PAYLOAD" />
+        <Control Id="BrowsePayload" Type="PushButton" X="285" Y="66" Width="65" Height="18" Text="Обзор...">
+          <Publish Property="CG_BROWSE_PROPERTY" Value="CG_PAYLOAD" Order="1" />
+          <Publish Property="CG_BROWSE_FILTER" Value="Обработки и отчёты 1С (*.epf;*.erf)|*.epf;*.erf|Все файлы (*.*)|*.*" Order="2" />
+          <Publish Property="CG_BROWSE_TITLE" Value="Защищаемый файл" Order="3" />
+          <Publish Event="DoAction" Value="CgBrowseFile" Order="4" />
+          <Publish Property="CG_PAYLOAD" Value="[CG_PAYLOAD]" Order="5" />
+        </Control>
+
+        <Control Id="ProductLabel" Type="Text" X="20" Y="94" Width="330" Height="10" Text="Имя продукта (буквы, цифры, точка, дефис, подчёркивание):" />
+        <Control Id="Product" Type="Edit" X="20" Y="106" Width="160" Height="17" Property="CG_PRODUCT" />
+
+        <Control Id="FileNameLabel" Type="Text" X="20" Y="133" Width="330" Height="10" Text="Имя файла у клиента (необязательно; по умолчанию — как у исходного):" />
+        <Control Id="FileName" Type="Edit" X="20" Y="145" Width="160" Height="17" Property="CG_FILENAME" />
+
+        <Control Id="Hint" Type="Text" X="20" Y="175" Width="330" Height="50" NoPrefix="yes" Text="Имя продукта клиент указывает в свойстве Продукт компоненты. Другие продукты можно добавить позже: CodeGuard.Pack pack --server-cert server.cer и копирование .cgp в каталог products." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+    </UI>
+  </Fragment>
+</Wix>

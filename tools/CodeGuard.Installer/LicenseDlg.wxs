@@ -1,0 +1,46 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Первая лицензия и сетевые параметры службы -->
+  <Fragment>
+    <UI>
+      <Dialog Id="CgLicenseDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Первая лицензия (черновик)" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="300" Height="15" Transparent="yes" NoPrefix="yes" Text="Лицензиат определяется по его клиентскому сертификату (.cer)." />
+
+        <Control Id="ClientCerLabel" Type="Text" X="20" Y="52" Width="330" Height="10" Text="Полный путь к клиентскому сертификату лицензиата (.cer):" />
+        <Control Id="ClientCer" Type="Edit" X="20" Y="63" Width="260" Height="17" Property="CG_CLIENTCER" />
+        <Control Id="BrowseClientCer" Type="PushButton" X="285" Y="62" Width="65" Height="18" Text="Обзор...">
+          <Publish Property="CG_BROWSE_PROPERTY" Value="CG_CLIENTCER" Order="1" />
+          <Publish Property="CG_BROWSE_FILTER" Value="Сертификат (*.cer;*.crt;*.pem)|*.cer;*.crt;*.pem|Все файлы (*.*)|*.*" Order="2" />
+          <Publish Property="CG_BROWSE_TITLE" Value="Клиентский сертификат лицензиата" Order="3" />
+          <Publish Event="DoAction" Value="CgBrowseFile" Order="4" />
+          <Publish Property="CG_CLIENTCER" Value="[CG_CLIENTCER]" Order="5" />
+        </Control>
+
+        <Control Id="LicensedToLabel" Type="Text" X="20" Y="86" Width="160" Height="10" Text="Кому выдана:" />
+        <Control Id="LicensedTo" Type="Edit" X="20" Y="97" Width="200" Height="17" Property="CG_LICENSEDTO" />
+
+        <Control Id="ExpiresLabel" Type="Text" X="230" Y="86" Width="120" Height="10" Text="Действует до (ГГГГ-ММ-ДД):" />
+        <Control Id="Expires" Type="Edit" X="230" Y="97" Width="120" Height="17" Property="CG_EXPIRES" />
+
+        <Control Id="MaxConnLabel" Type="Text" X="20" Y="120" Width="200" Height="10" Text="Максимум подключений (0 — без ограничения):" />
+        <Control Id="MaxConn" Type="Edit" X="20" Y="131" Width="60" Height="17" Property="CG_MAXCONN" />
+
+        <Control Id="PortLabel" Type="Text" X="230" Y="120" Width="120" Height="10" Text="Порт службы:" />
+        <Control Id="Port" Type="Edit" X="230" Y="131" Width="60" Height="17" Property="CG_PORT" />
+
+        <Control Id="BindAny" Type="CheckBox" X="20" Y="157" Width="330" Height="15" Property="CG_BINDANY" CheckBoxValue="1" Text="Принимать подключения из сети (иначе — только с этого компьютера)" />
+
+        <Control Id="Hint" Type="Text" X="20" Y="178" Width="330" Height="48" NoPrefix="yes" Text="Пустой срок — бессрочно. Лицензия записывается черновиком и вступает в силу после подписи производителя (licenses.sig; KeyId сервера — в activation.txt). До этого служба продукты не выдаёт. Для доступа из сети откройте порт в брандмауэре." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+    </UI>
+  </Fragment>
+</Wix>

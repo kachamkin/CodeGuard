@@ -1,0 +1,18 @@
+{
+  "// подпись": "файл действует только вместе с licenses.sig — CodeGuard.Pack sign-licenses --in licenses.json --key vendor.key",
+  "// serverKeyId": "KeyId сертификата сервера (activation.txt / журнал службы); подписанный файл нельзя перенести на другой сервер",
+  "serverKeyId": "",
+  "// keyId": "SHA-256 открытого ключа клиентского сертификата в hex — из вывода CodeGuard.Pack newcert (KeyId=...)",
+  "// expires": "ГГГГ-ММ-ДД включительно; отсутствует или null — бессрочно",
+  "// maxConnections": "максимум одновременных подключений; 0 — без ограничения",
+  "// products": "разрешённые продукты (имена файлов .cgp без расширения); отсутствует или пусто — все",
+  "licenses": [
+    {
+      "keyId": "F3ED8B4C3E436600474633E6F26E476A0E1419042CA1EFA77BDAC6275A469F46",
+      "licensedTo": "ООО Ромашка",
+      "expires": "2027-01-01",
+      "maxConnections": 5,
+      "products": [ "Secret" ]
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+<Project>
+
+  <!--
+    Общая подпись кода для NativeAOT-артефактов решения (CodeGuard.dll, CodeGuard.LicenseServer.exe).
+    Проект задаёт имя файла в PublishDir и импортирует этот файл:
+      <SignedBinaryName>CodeGuard.dll</SignedBinaryName>
+      <Import Project="...\Signing.targets" />
+
+    Сертификат "CN=Andrey Kachamkin" — тот же, что у ImageMagick / ImageMagickNative. Подписывается только Release:
+      1) из хранилища Windows CurrentUser\My по отпечатку — пароль не нужен (сертификат импортируется один раз, см. README);
+      2) иначе из PFX: пароль в свойстве или переменной окружения SigningPassword.
+    Если нет ни того, ни другого — предупреждение, файл остаётся неподписанным. Ошибка signtool останавливает сборку.
+    Без подписи: -p:SkipSigning=true
+  -->
+
+  <PropertyGroup>
+    <SigningThumbprint Condition="'$(SigningThumbprint)' == ''">27B2493A2D3CEE8D7F753BD80791DB265E58D31B</SigningThumbprint>
+    <SigningCertificate Condition="'$(SigningCertificate)' == ''">$(MSBuildThisFileDirectory)..\ImageMagick\Andrey Kachamkin.pfx</SigningCertificate>
+    <SigningTimestampUrl Condition="'$(SigningTimestampUrl)' == ''">http://timestamp.digicert.com</SigningTimestampUrl>
+    <SignToolPath Condition="'$(SignToolPath)' == ''">C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe</SignToolPath>
+  </PropertyGroup>
+
+  <!-- DependsOnTargets: CopyNativeBinary (ILCompiler) тоже висит на AfterTargets="Publish" и заменяет apphost
+       нативным файлом; без зависимости подписывался бы apphost, а нативный exe оставался бы неподписанным -->
+  <Target Name="SignPublishedBinary" AfterTargets="Publish" DependsOnTargets="CopyNativeBinary"
+          Condition="'$(Configuration)' == 'Release' And '$(SkipSigning)' != 'true' And '$(SignedBinaryName)' != ''">
+    <PropertyGroup>
+      <_SignFile>$(PublishDir)$(SignedBinaryName)</_SignFile>
+    </PropertyGroup>
+
+    <Error Condition="!Exists('$(_SignFile)')" Text="NativeAOT output not found: $(_SignFile)" />
+    <Warning Condition="!Exists('$(SignToolPath)')" Text="signtool.exe не найден ($(SignToolPath)): $(SignedBinaryName) не подписан" />
+
+    <!-- Есть ли сертификат с закрытым ключом в CurrentUser\My -->
+    <Exec Condition="Exists('$(SignToolPath)') And '$(SigningThumbprint)' != ''"
+          Command="powershell -NoProfile -NonInteractive -Command &quot;[bool](Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -eq '$(SigningThumbprint)' -and $_.HasPrivateKey })&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_SigningCertInStore" />
+    </Exec>
+
+    <PropertyGroup Condition="Exists('$(SignToolPath)')">
+      <_SignMode Condition="'$(_SigningCertInStore)' == 'True'">store</_SignMode>
+      <_SignMode Condition="'$(_SignMode)' == '' And '$(SigningPassword)' != '' And Exists('$(SigningCertificate)')">pfx</_SignMode>
+      <_SignArgs Condition="'$(_SignMode)' == 'store'">/sha1 $(SigningThumbprint) /s My</_SignArgs>
+      <_SignArgs Condition="'$(_SignMode)' == 'pfx'">/f &quot;$(SigningCertificate)&quot; /p &quot;$(SigningPassword)&quot;</_SignArgs>
+    </PropertyGroup>
+
+    <Warning Condition="Exists('$(SignToolPath)') And '$(_SignMode)' == ''"
+             Text="$(SignedBinaryName) не подписан: сертификат $(SigningThumbprint) не найден в CurrentUser\My, а пароль PFX (SigningPassword) не задан. См. README, раздел «Подпись»." />
+    <Message Importance="high" Condition="'$(_SignMode)' != ''" Text="Signing $(_SignFile) (certificate from $(_SignMode))" />
+    <!-- EchoOff: командная строка может содержать пароль PFX -->
+    <Exec Condition="'$(_SignMode)' != ''" EchoOff="true"
+          Command="&quot;$(SignToolPath)&quot; sign $(_SignArgs) /fd SHA256 /tr $(SigningTimestampUrl) /td SHA256 /q &quot;$(_SignFile)&quot;" />
+  </Target>
+
+</Project>

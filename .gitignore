@@ -1,0 +1,26 @@
+bin/
+obj/
+dist/
+.vs/
+*.user
+
+# Секреты: закрытые ключи и контейнеры с ними не коммитятся
+*.pfx
+*.p12
+*.key
+keys/*.key
+
+# Устаревший встроенный ресурс (до перехода на сервер лицензий)
+payload/
+
+# Результаты тестов
+test/**/out/
+test/obfuscator/out-epf/
+test/host/*.exe
+test/host/*.obj
+test/host/*.pdb
+test/host/*.ilk
+
+# Интеграция Claude Code / Visual Studio — локальная настройка среды, не часть продукта
+.claude/
+.mcp.json

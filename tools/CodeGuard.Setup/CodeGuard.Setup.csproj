@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    CodeGuard.Setup — помощник времени установки, который вызывает MSI (WiX) отложенными действиями.
+    Готовит сертификат сервера (использовать существующий или создать), импортирует его в LocalMachine\My,
+    шифрует полезную нагрузку в products, пишет первую лицензию в licenses.json, регистрирует и запускает
+    службу Windows; в режиме remove — останавливает и удаляет службу и (по желанию) сертификат.
+    NativeAOT: один нативный exe, установленный .NET на целевой машине не нужен.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RootNamespace>CodeGuard.Setup</RootNamespace>
+    <AssemblyName>CodeGuard.Setup</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+
+    <!-- Подписывается тем же сертификатом, что и остальные бинарники (общий Signing.targets) -->
+    <SignedBinaryName>CodeGuard.Setup.exe</SignedBinaryName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Формат файла продукта общий с упаковщиком и сервером -->
+    <Compile Include="..\..\shared\PayloadFormat.cs" Link="Shared\PayloadFormat.cs" />
+  </ItemGroup>
+
+  <Import Project="$(MSBuildThisFileDirectory)..\..\Signing.targets" />
+
+</Project>

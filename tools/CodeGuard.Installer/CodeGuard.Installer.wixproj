@@ -1,0 +1,83 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!--
+    Инсталлятор сервера лицензий CodeGuard (MSI, WiX 5).
+    Ставит службу Windows, кладёт сервер, помощник установки и ZIP компоненты, а нужные ресурсы
+    (сертификат сервера, полезную нагрузку, первую лицензию) запрашивает в диалогах и разворачивает
+    отложенными действиями через CodeGuard.Setup.
+
+    Сборка: dotnet build tools\CodeGuard.Installer -c Release   (или из Visual Studio с HeatWave)
+    До компиляции MSI (BeforeTargets=CoreCompile) публикуются зависимости (цель PublishDependencies): сервер и помощник (NativeAOT)
+    и компонента (dist\CodeGuard.zip). Без подписи: -p:SkipSigning=true (и бинарники, и MSI).
+  -->
+
+  <PropertyGroup>
+    <OutputName>CodeGuardLicenseServer</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- Стандартные диалоги WixUI на русском -->
+    <Cultures>ru-RU</Cultures>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <!-- Версия пакета (MajorUpgrade: более новая версия заменяет установленную с сохранением активации) -->
+    <ProductVersion Condition="'$(ProductVersion)' == ''">1.0.0.0</ProductVersion>
+
+    <!-- DLL действий интерфейса (кнопки «Обзор…»), собирается целью BuildActions из Actions\Actions.cpp -->
+    <ActionsDir>$(MSBuildProjectDirectory)\obj\actions\$(Configuration)\</ActionsDir>
+    <ActionsDll>$(ActionsDir)CodeGuard.InstallerActions.dll</ActionsDll>
+    <DefineConstants>$(DefineConstants);ActionsDll=$(ActionsDll);ProductVersion=$(ProductVersion)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <!-- Подпись MSI тем же сертификатом из хранилища, что и бинарники (см. Signing.targets) -->
+  <PropertyGroup>
+    <SignOutput Condition="'$(SkipSigning)' != 'true'">true</SignOutput>
+    <SigningThumbprint>27B2493A2D3CEE8D7F753BD80791DB265E58D31B</SigningThumbprint>
+    <SignToolPath>C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe</SignToolPath>
+  </PropertyGroup>
+  <!-- Публикация того, что кладётся в MSI (NativeAOT-сервер, помощник установки, ZIP компоненты) -->
+  <Target Name="PublishDependencies" BeforeTargets="CoreCompile" Condition="'$(SkipDependencies)' != 'true'">
+    <PropertyGroup>
+      <!-- _IsPublishing=true — как у dotnet publish: иначе NativeAOT-проект не считается автономным (NETSDK1102) -->
+      <_DepProps>Configuration=$(Configuration);SkipSigning=$(SkipSigning);_IsPublishing=true</_DepProps>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\CodeGuard.LicenseServer\CodeGuard.LicenseServer.csproj" Targets="Restore" Properties="$(_DepProps);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\CodeGuard.LicenseServer\CodeGuard.LicenseServer.csproj" Targets="Publish" Properties="$(_DepProps)" />
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\CodeGuard.Setup\CodeGuard.Setup.csproj" Targets="Restore" Properties="$(_DepProps);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\CodeGuard.Setup\CodeGuard.Setup.csproj" Targets="Publish" Properties="$(_DepProps)" />
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\..\CodeGuard.csproj" Targets="Restore" Properties="$(_DepProps);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\..\CodeGuard.csproj" Targets="Publish" Properties="$(_DepProps)" />
+  </Target>
+
+  <!--
+    DLL действий интерфейса: cl.exe из Visual Studio (найденной через vswhere) в окружении vcvars64.
+    /MT — статический CRT, чтобы на целевой машине не требовался VC++ Redistributable.
+  -->
+  <Target Name="BuildActions" BeforeTargets="CoreCompile" Inputs="$(MSBuildProjectDirectory)\Actions\Actions.cpp" Outputs="$(ActionsDll)">
+    <PropertyGroup>
+      <_VsWhere>$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe</_VsWhere>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_VsWhere)')" Text="vswhere.exe не найден ($(_VsWhere)): нужна Visual Studio с инструментами C++" />
+    <Exec Command="&quot;$(_VsWhere)&quot; -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath"
+          ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_VsPath" />
+    </Exec>
+    <PropertyGroup>
+      <_VcVars>$(_VsPath)\VC\Auxiliary\Build\vcvars64.bat</_VcVars>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_VcVars)')" Text="vcvars64.bat не найден: установите в Visual Studio компонент «Разработка классических приложений на C++»" />
+    <MakeDir Directories="$(ActionsDir)" />
+    <Exec Command="call &quot;$(_VcVars)&quot; &gt;nul &amp;&amp; cl /nologo /LD /O1 /MT /W4 /EHsc /utf-8 /DUNICODE /D_UNICODE &quot;$(MSBuildProjectDirectory)\Actions\Actions.cpp&quot; /Fo&quot;$(ActionsDir)Actions.obj&quot; /Fe&quot;$(ActionsDll)&quot; /link msi.lib comdlg32.lib user32.lib ole32.lib ncrypt.lib" />
+    <Exec Condition="'$(SkipSigning)' != 'true'"
+          Command="&quot;$(SignToolPath)&quot; sign /sha1 $(SigningThumbprint) /s My /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /q &quot;$(ActionsDll)&quot;" />
+  </Target>
+
+  <Target Name="SignMsi">
+    <Message Importance="high" Text="Signing @(SignMsi) (certificate from store)" />
+    <Exec Command="&quot;$(SignToolPath)&quot; sign /sha1 $(SigningThumbprint) /s My /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /q &quot;%(SignMsi.FullPath)&quot;" />
+  </Target>
+
+</Project>
