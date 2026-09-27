@@ -14,7 +14,7 @@ $null = & (Join-Path $root "test\keys\ensure-test-key.ps1")   # тестовый
 $out = Join-Path $PSScriptRoot "out"
 $installFolder = Join-Path ${env:ProgramFiles} "Andrey Kachamkin\CodeGuard License Server"
 $clientSubject = "CN=CodeGuard Installer Test"
-# Пароль клиентского PFX — случайный на каждый прогон (литералов паролей в репозитории нет); сохраняется в out\client.password
+# Пароль клиентского PFX — случайный на каждый прогон (литералов паролей в репозитории нет); сохраняется в out\run-state.json
 # для upgrade.ps1 / bundle.ps1 / ui.ps1, которые работают с тем же client.pfx
 $password = [guid]::NewGuid().ToString("N")
 $fail = 0
@@ -32,7 +32,7 @@ if ((Test-Path $vsInstaller) -and (($env:PATH -split ";") -notcontains $vsInstal
 
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-Set-Content -Path (Join-Path $out "client.password") -Value $password -NoNewline -Encoding ASCII
+@{ client = $password } | ConvertTo-Json | Set-Content -Path (Join-Path $out "run-state.json") -Encoding ASCII
 $log = Join-Path $out "msi-install.log"
 
 try {

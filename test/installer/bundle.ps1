@@ -20,10 +20,10 @@ function Arp([switch]$All) { @(Get-ItemProperty "HKLM:\Software\Microsoft\Window
 
 . (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
 
-foreach ($need in "client.cer", "client.pfx", "client.password", "Demo.epf") {
+foreach ($need in "client.cer", "client.pfx", "run-state.json", "Demo.epf") {
     if (-not (Test-Path (Join-Path $out $need))) { throw "Сначала выполните test\installer\run.ps1 (нет $need)" }
 }
-$password = (Get-Content (Join-Path $out "client.password") -Raw).Trim()
+$password = (Get-Content (Join-Path $out "run-state.json") -Raw | ConvertFrom-Json).client
 # setup.exe собирается здесь же с тестовым ключом производителя (боевая сборка тестовую подпись не примет)
 $vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
 if ((Test-Path $vsInstaller) -and (($env:PATH -split ";") -notcontains $vsInstaller)) { $env:PATH = "$vsInstaller;$env:PATH" }

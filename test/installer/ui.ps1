@@ -10,8 +10,8 @@ $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $null = & (Join-Path $root "test\keys\ensure-test-key.ps1")   # тестовый ключ производителя (локальный, не в git)
 $out = Join-Path $PSScriptRoot "out"
-if (-not (Test-Path (Join-Path $out "client.password"))) { throw "Сначала выполните test\installer\run.ps1 (нет client.password)" }
-$password = (Get-Content (Join-Path $out "client.password") -Raw).Trim()   # пароль client.pfx из run.ps1
+if (-not (Test-Path (Join-Path $out "run-state.json"))) { throw "Сначала выполните test\installer\run.ps1 (нет run-state.json)" }
+$password = (Get-Content (Join-Path $out "run-state.json") -Raw | ConvertFrom-Json).client   # пароль client.pfx из run.ps1
 $msi = Join-Path $root "tools\CodeGuard.Installer\bin\Release\CodeGuardLicenseServer.msi"
 $title = "Установка CodeGuard License Server"
 $fail = 0

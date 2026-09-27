@@ -22,10 +22,10 @@ $products = Join-Path $out "products"
 $packProject = Join-Path $root "tools\CodeGuard.Pack"
 $serverExe = Join-Path $root "tools\CodeGuard.LicenseServer\bin\Release\net10.0\win-x64\publish\CodeGuard.LicenseServer.exe"
 # Пароли тестовых PFX — случайные на каждый прогон (литералов паролей в репозитории нет); сохраняются в
-# out\passwords.json для -SkipPublish и test\prompt.ps1, которые работают с теми же PFX
-$passwordsFile = Join-Path $out "passwords.json"
+# out\run-state.json для -SkipPublish и test\prompt.ps1, которые работают с теми же PFX
+$runState = Join-Path $out "run-state.json"
 if ($SkipPublish) {
-    $saved = Get-Content $passwordsFile -Raw | ConvertFrom-Json
+    $saved = Get-Content $runState -Raw | ConvertFrom-Json
     $userPassword = $saved.user; $strangerPassword = $saved.stranger; $serverPassword = $saved.server
 }
 else {
@@ -33,14 +33,14 @@ else {
     $strangerPassword = [guid]::NewGuid().ToString("N")
     $serverPassword = [guid]::NewGuid().ToString("N")
 }
-$secretName = "Protected.epf"
+$payloadName = "Protected.epf"
 $product = "Protected"
 
 if (-not $SkipPublish) {
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $out, $products | Out-Null
     @{ user = $userPassword; stranger = $strangerPassword; server = $serverPassword } | ConvertTo-Json |
-        Set-Content -Path $passwordsFile -Encoding ASCII
+        Set-Content -Path $runState -Encoding ASCII
 
     Write-Host "Building packer and license server..."
     dotnet build $packProject -c Release -nologo -v q
@@ -59,7 +59,7 @@ if (-not $SkipPublish) {
     $userKeyId = ([regex]::Match(($userOut -join "`n"), 'KeyId=([0-9A-Fa-f]+)')).Groups[1].Value
 
     # Пробный "секрет": текст + немного случайных байтов, чтобы проверить двоичную точность
-    $secret = Join-Path $out $secretName
+    $secret = Join-Path $out $payloadName
     $bytes = [System.Text.Encoding]::UTF8.GetBytes("CodeGuard test payload " + [guid]::NewGuid().ToString() + "`r`n")
     $random = New-Object byte[] 4096
     (New-Object System.Random).NextBytes($random)
@@ -123,7 +123,7 @@ try {
 
     Write-Host "Running host.exe..."
     & .\host.exe (Join-Path $dist "CodeGuard.dll") "127.0.0.1:$Port" (Join-Path $out "server.cer") $product `
-        (Join-Path $out "user.pfx") $userPassword (Join-Path $out $secretName) $secretName (Join-Path $out "stranger.pfx") $strangerPassword
+        (Join-Path $out "user.pfx") $userPassword (Join-Path $out $payloadName) $payloadName (Join-Path $out "stranger.pfx") $strangerPassword
     $code = $LASTEXITCODE
 
     if (Test-Path $staleDir) { Write-Host "  [FAIL] stale extract not cleaned up" -ForegroundColor Red; if ($code -eq 0) { $code = 1 } }
