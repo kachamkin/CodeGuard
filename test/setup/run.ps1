@@ -2,7 +2,7 @@
 # Требует прав администратора и TPM 2.0. Ключ в TPM создаётся под отдельным тестовым именем и удаляется в конце.
 #   1. provision: ключ в TPM (неэкспортируемый), сертификат в LocalMachine\My, продукт, черновик licenses.json;
 #   2. служба работает, но не активирована — продукт не выдаётся;
-#   3. sign-licenses ключом производителя (keys\vendor.key) — служба подхватывает подпись на ходу, продукт выдаётся;
+#   3. sign-licenses ключом производителя (test\keys\vendor-test.key) — служба подхватывает подпись на ходу, продукт выдаётся;
 #   4. правка licenses.json после подписи (поднять лимит) — сервер перестаёт выдавать;
 #   5. повторный provision на той же машине — тот же ключ и сертификат, подписанный файл сохранён;
 #   6. remove --purge --remove-cert: служба, данные, сертификат и ключ TPM удалены.
@@ -19,7 +19,7 @@ $install = Join-Path $out "install"
 $subject = "CN=CodeGuard Setup Test"
 $serverSubject = "CN=CodeGuard Setup Test Server"
 $password = "setup-client-1"
-$vendorKey = Join-Path $root "keys\vendor.key"
+$vendorKey = Join-Path $root "test\keys\vendor-test.key"
 $fail = 0
 function Check($name, $cond, $details = "") {
     if ($cond) { Write-Host "[ OK ] $name $details" } else { Write-Host "[FAIL] $name $details" -ForegroundColor Red; $script:fail++ }
@@ -54,7 +54,7 @@ try {
     & sc.exe delete $ServiceName *>$null
 
     Write-Host "Publishing server, packer, setup..."
-    dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true" | Out-Null
+    dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "server publish failed" }
     dotnet publish (Join-Path $root "tools\CodeGuard.Setup") -c Release -nologo -v q "-p:SkipSigning=true" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "setup publish failed" }

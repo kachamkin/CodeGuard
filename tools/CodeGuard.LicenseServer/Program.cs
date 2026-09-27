@@ -6,6 +6,14 @@ using CodeGuard.LicenseServer.Licensing;
 if (args.Contains("--selftest"))
     return SelfTest.Run();
 
+// Какой ключ производителя встроен в этот exe (сверка с отпечатком из sign-licenses / verify-licenses)
+if (args.Contains("--vendor-key"))
+{
+    using var embedded = VendorKey.Load();
+    Console.WriteLine("Ключ производителя (встроенный): " + VendorKey.Fingerprint(embedded));
+    return 0;
+}
+
 var licensesPath = GetOption(args, "--licenses") ?? Path.Combine(AppContext.BaseDirectory, "licenses.json");
 var productsPath = GetOption(args, "--products") ?? Path.Combine(AppContext.BaseDirectory, "products");
 var ttl = ParseSeconds(GetOption(args, "--ttl"), TimeSpan.FromMinutes(2));

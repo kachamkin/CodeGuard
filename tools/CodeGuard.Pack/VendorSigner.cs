@@ -78,7 +78,8 @@ internal sealed class VendorSigner : IDisposable
 
     private static VendorSigner FromPfx(string path, string? password)
     {
-        var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, password ?? string.Empty, X509KeyStorageFlags.EphemeralKeySet);
+        password ??= PasswordInput.Read("Пароль PFX ключа производителя: ", confirm: false);
+        var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, password, X509KeyStorageFlags.EphemeralKeySet);
         var key = certificate.GetECDsaPrivateKey();
         if (key == null)
         {
@@ -96,7 +97,7 @@ internal sealed class VendorSigner : IDisposable
         if (pem.Contains("ENCRYPTED PRIVATE KEY", StringComparison.Ordinal))
         {
             if (string.IsNullOrEmpty(password))
-                throw new InvalidOperationException("Ключ производителя под паролем — укажите --password");
+                password = PasswordInput.Read("Пароль ключа производителя: ", confirm: false);
             key.ImportFromEncryptedPem(pem, password);
         }
         else

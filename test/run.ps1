@@ -33,7 +33,7 @@ if (-not $SkipPublish) {
     Write-Host "Building packer and license server..."
     dotnet build $packProject -c Release -nologo -v q
     if ($LASTEXITCODE -ne 0) { throw "packer build failed" }
-    dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true"
+    dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')"
     if ($LASTEXITCODE -ne 0) { throw "license server publish failed" }
     $pack = Join-Path $packProject "bin\Release\net10.0\CodeGuard.Pack.exe"
 
@@ -63,7 +63,7 @@ if (-not $SkipPublish) {
     ($licObj | ConvertTo-Json -Depth 5) | Set-Content -Path (Join-Path $out "licenses.json") -Encoding UTF8
     # Сервер принимает только licenses.json, подписанный производителем для KeyId его сертификата
     $serverKeyId = ([regex]::Match(($serverOut -join "`n"), 'KeyId=([0-9A-Fa-f]+)')).Groups[1].Value
-    & $pack sign-licenses --in (Join-Path $out "licenses.json") --key (Join-Path $root "keys\vendor.key") --server-keyid $serverKeyId --yes 1 | Out-Null
+    & $pack sign-licenses --in (Join-Path $out "licenses.json") --key (Join-Path $root "test\keys\vendor-test.key") --server-keyid $serverKeyId --yes 1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "sign-licenses failed" }
 
     Write-Host "Publishing component (NativeAOT)..."

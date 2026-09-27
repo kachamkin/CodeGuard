@@ -51,12 +51,13 @@ internal static class VendorLicensing
 
     private static int NewVendorPfx(string outputBase, string? password)
     {
-        if (string.IsNullOrEmpty(password))
-            throw new ArgumentException("Для --format pfx нужен --password: PFX — резервная копия ключа производителя");
-
         var pfxPath = outputBase + ".pfx";
         if (File.Exists(pfxPath))
             throw new InvalidOperationException(pfxPath + " уже существует — не перезаписываю ключ производителя");
+
+        // Без --password — скрытый ввод дважды: пароль не остаётся в командной строке и истории оболочки
+        if (string.IsNullOrEmpty(password))
+            password = PasswordInput.Read("Пароль для PFX ключа производителя (не короче 12 символов): ", confirm: true);
 
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=CodeGuard Vendor Key", key, HashAlgorithmName.SHA256);

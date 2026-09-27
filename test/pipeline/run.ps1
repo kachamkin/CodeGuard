@@ -97,7 +97,7 @@ if (-not (Test-Path (Join-Path $products "Secret.cgp"))) { throw "products\Secre
 Write-Host "Publishing component and license server..."
 dotnet publish (Join-Path $root "CodeGuard.csproj") -c Release -nologo -v q "-p:DistDir=$dist" "-p:SkipSigning=true"
 if ($LASTEXITCODE -ne 0) { throw "component publish failed" }
-dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true" | Out-Null
+dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "license server publish failed" }
 $dll = Join-Path $dist "CodeGuard.dll"
 $serverExe = Join-Path $root "tools\CodeGuard.LicenseServer\bin\Release\net10.0\win-x64\publish\CodeGuard.LicenseServer.exe"
@@ -106,7 +106,7 @@ $licObj = @{ licenses = @(@{ keyId = $keyId; licensedTo = "Pipeline"; maxConnect
 ($licObj | ConvertTo-Json -Depth 5) | Set-Content -Path (Join-Path $out "licenses.json") -Encoding UTF8
 # Сервер принимает только licenses.json, подписанный производителем для KeyId его сертификата
 $serverKeyId = ([regex]::Match(($serverOut -join "`n"), 'KeyId=([0-9A-Fa-f]+)')).Groups[1].Value
-& $packer sign-licenses --in (Join-Path $out "licenses.json") --key (Join-Path $root "keys\vendor.key") --server-keyid $serverKeyId --yes 1 | Out-Null
+& $packer sign-licenses --in (Join-Path $out "licenses.json") --key (Join-Path $root "test\keys\vendor-test.key") --server-keyid $serverKeyId --yes 1 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "sign-licenses failed" }
 $server = Start-Process -FilePath $serverExe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $out "server.log") -ArgumentList @(
     "--licenses", "`"$(Join-Path $out 'licenses.json')`"", "--products", "`"$products`"", "--port", "$Port",

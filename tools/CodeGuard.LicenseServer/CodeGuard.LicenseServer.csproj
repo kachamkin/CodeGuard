@@ -33,13 +33,23 @@
     <VendorPublicKeyFile Condition="'$(VendorPublicKeyFile)' == ''">$(MSBuildProjectDirectory)\..\..\keys\vendor.pub</VendorPublicKeyFile>
   </PropertyGroup>
 
-  <ItemGroup>
-    <EmbeddedResource Include="$(VendorPublicKeyFile)" LogicalName="vendor.pub" Visible="false" />
-  </ItemGroup>
-
-  <Target Name="CheckVendorKey" BeforeTargets="PrepareForBuild">
+  <!--
+    Встраивается копия ключа в obj, которая перезаписывается только при изменении СОДЕРЖИМОГО: смена ключа в любую
+    сторону (тестовый ↔ боевой) гарантированно пересобирает сервер. Если встраивать сам VendorPublicKeyFile,
+    инкрементальная сборка сравнила бы только даты, и более старый файл ключа мог бы не попасть в exe.
+  -->
+  <Target Name="EmbedVendorKey" BeforeTargets="AssignTargetPaths">
     <Error Condition="!Exists('$(VendorPublicKeyFile)')"
-           Text="Нет открытого ключа производителя: $(VendorPublicKeyFile). Создайте пару: CodeGuard.Pack newvendorkey --out keys\vendor (vendor.key храните у себя)." />
+           Text="Нет открытого ключа производителя: $(VendorPublicKeyFile). Создайте пару: CodeGuard.Pack newvendorkey --out keys\vendor --format pfx (см. README сервера, «Ключ производителя»)." />
+    <ReadLinesFromFile File="$(VendorPublicKeyFile)">
+      <Output TaskParameter="Lines" ItemName="_VendorKeyLines" />
+    </ReadLinesFromFile>
+    <WriteLinesToFile File="$(IntermediateOutputPath)vendor.pub" Lines="@(_VendorKeyLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)vendor.pub" LogicalName="vendor.pub" Visible="false" />
+      <FileWrites Include="$(IntermediateOutputPath)vendor.pub" />
+    </ItemGroup>
+    <Message Importance="high" Text="Vendor public key: $(VendorPublicKeyFile)" />
   </Target>
 
   <ItemGroup>

@@ -2,7 +2,7 @@
 #   1. newvendorkey --format pfx: vendor.pfx (резервная копия под паролем) + vendor.pub;
 #   2. импорт в CurrentUser\My без права экспорта — ключ из хранилища выгрузить нельзя;
 #   3. sign-licenses --key-thumbprint; verify-licenses принимает подпись открытым ключом vendor.pub;
-#   4. подпись из PFX и из PEM (keys\vendor.key) тоже проверяются; изменённый файл, чужой сервер и
+#   4. подпись из PFX и из PEM (test\keys\vendor-test.key) тоже проверяются; изменённый файл, чужой сервер и
 #      чужой ключ — отвергаются. Импортированный сертификат и его ключ удаляются после прогона.
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -48,7 +48,7 @@ try {
     Check "verify-licenses accepts store signature" ($LASTEXITCODE -eq 0)
     & $pack verify-licenses --in $lic --pub (Join-Path $out "vendor.pub") --server-keyid "FFFF" | Out-Null
     Check "verify-licenses rejects other server" ($LASTEXITCODE -eq 1)
-    & $pack verify-licenses --in $lic --pub (Join-Path $root "keys\vendor.pub") | Out-Null
+    & $pack verify-licenses --in $lic --pub (Join-Path $root "test\keys\vendor-test.pub") | Out-Null
     Check "verify-licenses rejects other vendor key" ($LASTEXITCODE -eq 1)
     [System.IO.File]::WriteAllText($lic, ([System.IO.File]::ReadAllText($lic) -replace '"maxConnections": 3', '"maxConnections": 300'))
     & $pack verify-licenses --in $lic --pub (Join-Path $out "vendor.pub") | Out-Null
@@ -60,8 +60,8 @@ try {
     & $pack verify-licenses --in $lic --pub (Join-Path $out "vendor.pub") --server-keyid $serverKeyId | Out-Null
     Check "PFX signature verifies" ($LASTEXITCODE -eq 0)
     New-Licenses $lic
-    & $pack sign-licenses --in $lic --key (Join-Path $root "keys\vendor.key") --server-keyid $serverKeyId --yes 1 | Out-Null
-    & $pack verify-licenses --in $lic --pub (Join-Path $root "keys\vendor.pub") --server-keyid $serverKeyId | Out-Null
+    & $pack sign-licenses --in $lic --key (Join-Path $root "test\keys\vendor-test.key") --server-keyid $serverKeyId --yes 1 | Out-Null
+    & $pack verify-licenses --in $lic --pub (Join-Path $root "test\keys\vendor-test.pub") --server-keyid $serverKeyId | Out-Null
     Check "PEM signature verifies" ($LASTEXITCODE -eq 0)
 
     Write-Host "=== errors ==="
@@ -69,7 +69,7 @@ try {
     $ErrorActionPreference = "Continue"
     $msg = & $pack sign-licenses --in $lic --key-thumbprint "0000000000000000000000000000000000000000" --server-keyid $serverKeyId --yes 1 2>&1
     Check "unknown thumbprint rejected" ($LASTEXITCODE -ne 0) (($msg | Select-Object -Last 1) -as [string])
-    $msg = & $pack sign-licenses --in $lic --key (Join-Path $root "keys\vendor.key") --key-thumbprint $thumb --yes 1 2>&1
+    $msg = & $pack sign-licenses --in $lic --key (Join-Path $root "test\keys\vendor-test.key") --key-thumbprint $thumb --yes 1 2>&1
     Check "--key together with --key-thumbprint rejected" ($LASTEXITCODE -ne 0) (($msg | Select-Object -Last 1) -as [string])
     $ErrorActionPreference = "Stop"
 }

@@ -247,7 +247,7 @@ try {
     . (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
     $installFolder = Join-Path ${env:ProgramFiles} "Andrey Kachamkin\CodeGuard License Server"
     # Активация: производитель подписывает черновик licenses.json (serverKeyId вписан установкой)
-    & (Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe") sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "keys\vendor.key") --yes 1 | Out-Null
+    & (Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe") sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "test\keys\vendor-test.key") --yes 1 | Out-Null
     Start-Sleep -Seconds 4
     try {
         $received = Get-Product $Port (Join-Path $installFolder "server.cer") (Join-Path $out "client.pfx") "inst-client-1" "Demo"

@@ -22,7 +22,12 @@ function Arp([switch]$All) { @(Get-ItemProperty "HKLM:\Software\Microsoft\Window
 foreach ($need in "client.cer", "client.pfx", "Demo.epf") {
     if (-not (Test-Path (Join-Path $out $need))) { throw "Сначала выполните test\installer\run.ps1 (нет $need)" }
 }
-if (-not (Test-Path $setup)) { throw "Соберите бутстрэппер: dotnet build tools\CodeGuard.Bootstrapper -c Release" }
+# setup.exe собирается здесь же с тестовым ключом производителя (боевая сборка тестовую подпись не примет)
+$vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
+if ((Test-Path $vsInstaller) -and (($env:PATH -split ";") -notcontains $vsInstaller)) { $env:PATH = "$vsInstaller;$env:PATH" }
+Write-Host "Building setup.exe with the test vendor key..."
+dotnet build (Join-Path $root "tools\CodeGuard.Bootstrapper") -c Release -nologo -v q "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "bootstrapper build failed" }
 
 $burnLog = Join-Path $out "bundle-install.log"
 try {
@@ -41,7 +46,7 @@ try {
     Arp -All | ForEach-Object { Write-Host ("  {0}  SystemComponent={1}  Uninstall={2}" -f $_.PSChildName, $_.SystemComponent, $_.UninstallString) }
 
     # Активация: производитель подписывает черновик licenses.json
-    & (Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe") sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "keys\vendor.key") --yes 1 | Out-Null
+    & (Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe") sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "test\keys\vendor-test.key") --yes 1 | Out-Null
     Start-Sleep -Seconds 4
     try {
         $received = Get-Product $Port (Join-Path $installFolder "server.cer") (Join-Path $out "client.pfx") "inst-client-1" "Demo"

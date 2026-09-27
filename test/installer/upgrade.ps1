@@ -36,10 +36,10 @@ $v2 = Join-Path $out "CodeGuardLicenseServer-1.0.1.msi"
 try {
     Write-Host "Building MSI 1.0.0 and 1.0.1..."
     # --no-incremental: смена ProductVersion не входит во входы инкрементальной сборки WiX
-    dotnet build (Join-Path $root "tools\CodeGuard.Installer") -c Release -nologo -v q --no-incremental "-p:SkipSigning=true" "-p:ProductVersion=1.0.0.0" | Out-Null
+    dotnet build (Join-Path $root "tools\CodeGuard.Installer") -c Release -nologo -v q --no-incremental "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')" "-p:ProductVersion=1.0.0.0" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "build 1.0.0 failed" }
     Copy-Item $builtMsi $v1 -Force
-    dotnet build (Join-Path $root "tools\CodeGuard.Installer") -c Release -nologo -v q --no-incremental "-p:SkipSigning=true" "-p:SkipDependencies=true" "-p:ProductVersion=1.0.1.0" | Out-Null
+    dotnet build (Join-Path $root "tools\CodeGuard.Installer") -c Release -nologo -v q --no-incremental "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')" "-p:SkipDependencies=true" "-p:ProductVersion=1.0.1.0" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "build 1.0.1 failed" }
     Copy-Item $builtMsi $v2 -Force
 
@@ -62,7 +62,7 @@ try {
     Write-Host "=== install 1.0.0 + activation ==="
     $p = Start-Process msiexec.exe -ArgumentList "/i `"$v1`" /qn $props" -Wait -PassThru
     Check "1.0.0 installed" ($p.ExitCode -eq 0) ("code=" + $p.ExitCode)
-    & $pack sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "keys\vendor.key") --yes 1 | Out-Null
+    & $pack sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "test\keys\vendor-test.key") --yes 1 | Out-Null
     $r = Served
     Check "1.0.0 activated: product served" ($r -is [byte[]]) "$(if ($r -isnot [byte[]]) { $r })"
     $thumb = (Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq "CN=CodeGuard License Server" } | Select-Object -First 1).Thumbprint

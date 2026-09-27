@@ -80,7 +80,7 @@ try {
     Write-Host "Building tools..."
     dotnet build (Join-Path $root "tools\CodeGuard.Pack") -c Release -nologo -v q | Out-Null
     # Сервер публикуется как NativeAOT (нативный exe, .NET на машине не требуется)
-    dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true" | Out-Null
+    dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')" | Out-Null
     $pack = Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe"
     $serverExe = Join-Path $root "tools\CodeGuard.LicenseServer\bin\Release\net10.0\win-x64\publish\CodeGuard.LicenseServer.exe"
 
@@ -124,7 +124,7 @@ try {
     ($licObj | ConvertTo-Json -Depth 5) | Set-Content -Path $serverLic -Encoding UTF8
     # Сервер принимает только licenses.json, подписанный производителем для KeyId его сертификата
     $serverKeyId = ([regex]::Match(($serverOut -join "`n"), 'KeyId=([0-9A-Fa-f]+)')).Groups[1].Value
-    & $pack sign-licenses --in $serverLic --key (Join-Path $root "keys\vendor.key") --server-keyid $serverKeyId --yes 1 | Out-Null
+    & $pack sign-licenses --in $serverLic --key (Join-Path $root "test\keys\vendor-test.key") --server-keyid $serverKeyId --yes 1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "sign-licenses failed" }
 
     Write-Host "Starting mutual-TLS license server on port $Port..."

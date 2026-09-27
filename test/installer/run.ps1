@@ -37,7 +37,7 @@ try {
 
     Write-Host "Building MSI (publishes server, setup helper and component itself)..."
     dotnet build (Join-Path $root "tools\CodeGuard.Pack") -c Release -nologo -v q | Out-Null
-    dotnet build (Join-Path $root "tools\CodeGuard.Installer") -c Release -nologo -v q "-p:SkipSigning=true" | Out-Null
+    dotnet build (Join-Path $root "tools\CodeGuard.Installer") -c Release -nologo -v q "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
     $msi = Join-Path $root "tools\CodeGuard.Installer\bin\Release\CodeGuardLicenseServer.msi"
     $pack = Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe"
@@ -77,7 +77,7 @@ try {
     Check "not activated before vendor signature" ($r -match "не активирован") "$r"
 
     # Производитель подписывает черновик (serverKeyId в нём уже вписан установкой)
-    & $pack sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "keys\vendor.key") --yes 1 | Out-Null
+    & $pack sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "test\keys\vendor-test.key") --yes 1 | Out-Null
     Check "vendor signed licenses.json" ($LASTEXITCODE -eq 0)
     $received = $null
     for ($i = 0; $i -lt 20 -and $null -eq $received; $i++) {

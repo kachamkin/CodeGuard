@@ -56,6 +56,15 @@ Import-PfxCertificate -FilePath keys\vendor.pfx -CertStoreLocation Cert:\Current
 Без резервной копии ключа не обойтись: `vendor.pub` встроен во все серверы, и потеря ключа производителя
 означает пересборку и переустановку серверов с новым ключом и переподпись всех файлов лицензий.
 
+Какой ключ встроен в конкретный exe: `CodeGuard.LicenseServer.exe --vendor-key` (отпечаток — первые 8 байт
+SHA-256 открытого ключа; тот же, что печатают `sign-licenses` и `verify-licenses`). Ключ встраивается по
+содержимому файла: смена `VendorPublicKeyFile` всегда пересобирает сервер.
+
+Тесты используют отдельный тестовый ключ `test\keys\vendor-test.*` и собирают сервер с
+`-p:VendorPublicKeyFile=test\keys\vendor-test.pub`; боевой сервер подписи тестовым ключом не принимает.
+Тесты собирают в те же каталоги `bin\Release`, поэтому после их прогона пересоберите поставку
+(`dotnet build tools\CodeGuard.Bootstrapper -c Release`) и проверьте `--vendor-key`.
+
 ## Подготовка и активация
 
 ```powershell
