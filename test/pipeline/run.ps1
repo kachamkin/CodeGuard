@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$null = & (Join-Path $root "test\keys\ensure-test-key.ps1")   # тестовый ключ производителя (локальный, не в git)
 $out = Join-Path $PSScriptRoot "out"
 $ib = Join-Path $out "ib"
 $src = Join-Path $out "src"

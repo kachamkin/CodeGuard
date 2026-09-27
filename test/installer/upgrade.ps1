@@ -8,6 +8,7 @@ param([int]$Port = 19798)
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$null = & (Join-Path $root "test\keys\ensure-test-key.ps1")   # тестовый ключ производителя (локальный, не в git)
 $out = Join-Path $PSScriptRoot "out"
 $installFolder = Join-Path ${env:ProgramFiles} "Andrey Kachamkin\CodeGuard License Server"
 $service = "CodeGuardLicense"

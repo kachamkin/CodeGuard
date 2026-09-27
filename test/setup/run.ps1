@@ -14,6 +14,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$null = & (Join-Path $root "test\keys\ensure-test-key.ps1")   # тестовый ключ производителя (локальный, не в git)
 $out = Join-Path $PSScriptRoot "out"
 $install = Join-Path $out "install"
 $subject = "CN=CodeGuard Setup Test"
@@ -112,6 +113,61 @@ try {
     [System.IO.File]::WriteAllBytes($licPath, $signed)
     $r = Wait-Answer { param($x) $x -is [byte[]] }
     Check "original signed file restored: served again" ($r -is [byte[]])
+
+    Write-Host ""
+    Write-Host "=== second instance on the same machine (same TPM key) ==="
+    # Один ключ сервера — один экземпляр: иначе каждый экземпляр вёл бы свой учёт и лимит подключений удваивался бы
+    $exe = Join-Path $install "CodeGuard.LicenseServer.exe"
+    $serverArgs = @("--cert-thumbprint", $machineCert.Thumbprint, "--licenses", "`"$(Join-Path $install 'licenses.json')`"",
+        "--products", "`"$(Join-Path $install 'products')`"")
+    function Try-SecondInstance([string]$path, [int]$port, [string]$name) {
+        $log = Join-Path $out "second-$name.log"
+        $p = Start-Process -FilePath $path -ArgumentList ($serverArgs + @("--port", "$port")) -PassThru -NoNewWindow `
+            -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+        $null = $p.Handle   # PowerShell 5.1: без обращения к Handle ExitCode после выхода бывает пустым
+        $exited = $p.WaitForExit(15000)
+        if (-not $exited) { Stop-Process -Id $p.Id -Force }
+        $code = if ($exited) { $p.ExitCode } else { $null }
+        $text = (Get-Content $log, "$log.err" -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -join ""
+        Check "$name refused to start" ($exited -and $null -ne $code -and $code -ne 0 -and $text -match "уже работает сервер лицензий с этим ключом") ("exit=" + $(if ($exited) { $code } else { "still running" }))
+    }
+    Try-SecondInstance $exe ($Port + 2) "same exe, other port"
+    $copyExe = Join-Path $install "CodeGuard.LicenseServer.copy.exe"
+    Copy-Item $exe $copyExe
+    Try-SecondInstance $copyExe ($Port + 3) "copy of exe in the same folder"
+    $copyDir = Join-Path $out "copied-folder"
+    Copy-Item $install $copyDir -Recurse
+    Try-SecondInstance (Join-Path $copyDir "CodeGuard.LicenseServer.exe") ($Port + 4) "copy of the whole folder"
+
+    # Вторая служба из копии каталога (запускается под SYSTEM, как и настоящая)
+    $second = "CodeGuardLicenseTest2"
+    & sc.exe delete $second *>$null
+    $bin = "`"$(Join-Path $copyDir 'CodeGuard.LicenseServer.exe')`" --cert-thumbprint $($machineCert.Thumbprint) --licenses `"$(Join-Path $copyDir 'licenses.json')`" --products `"$(Join-Path $copyDir 'products')`" --port $($Port + 5)"
+    & sc.exe create $second binPath= $bin start= demand | Out-Null
+    & sc.exe start $second *>$null
+    Start-Sleep -Seconds 4
+    $svc2 = Get-Service -Name $second -ErrorAction SilentlyContinue
+    Check "second service from the copied folder does not stay running" ($svc2 -and $svc2.Status -eq "Stopped") ("status=" + $svc2.Status)
+    & sc.exe delete $second *>$null
+
+    $r = Wait-Answer { param($x) $x -is [byte[]] }
+    Check "original service still serves" ($r -is [byte[]])
+
+    # Блокировка держится только пока работает экземпляр: после остановки службы копия запускается
+    Stop-Service -Name $ServiceName
+    $p = Start-Process -FilePath $copyExe -ArgumentList ($serverArgs + @("--port", "$($Port + 6)")) -PassThru -NoNewWindow `
+        -RedirectStandardOutput (Join-Path $out "copy-alone.log") -RedirectStandardError (Join-Path $out "copy-alone.err")
+    $listening = $false
+    for ($i = 0; $i -lt 20 -and -not $listening; $i++) {
+        Start-Sleep -Milliseconds 500
+        $listening = Test-NetConnection -ComputerName 127.0.0.1 -Port ($Port + 6) -InformationLevel Quiet -WarningAction SilentlyContinue
+    }
+    Check "with the service stopped, a single copy starts (lock is not permanent)" ($listening -and -not $p.HasExited)
+    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; $p.WaitForExit(5000) | Out-Null }
+    Start-Service -Name $ServiceName
+    $r = Wait-Answer { param($x) $x -is [byte[]] }
+    Check "service restarted after the copy exited" ($r -is [byte[]])
+    [System.IO.File]::Delete($copyExe)
 
     Write-Host ""
     Write-Host "=== provision again on the same machine ==="

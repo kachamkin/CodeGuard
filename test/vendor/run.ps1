@@ -6,6 +6,7 @@
 #      чужой ключ — отвергаются. Импортированный сертификат и его ключ удаляются после прогона.
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$null = & (Join-Path $root "test\keys\ensure-test-key.ps1")   # тестовый ключ производителя (локальный, не в git)
 $out = Join-Path $PSScriptRoot "out"
 $pack = Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe"
 $password = "vendor-test-7"
