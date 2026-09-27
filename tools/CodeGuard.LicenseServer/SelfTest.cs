@@ -80,9 +80,49 @@ internal static class SelfTest
         Check("обычное имя продукта допустимо", ProductCatalog.IsValidName("Secret-1.v2"));
 
         SignedLicenseChecks(Check);
+        SingleInstanceChecks(Check);
 
         Console.WriteLine(failures == 0 ? "\nSelfTest OK" : $"\n{failures} проверок провалено");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Один экземпляр на ключ: второй захват из другого потока (для своего потока мьютекс повторно входим) —
+    /// отказ; другой ключ — свой мьютекс; после освобождения ключ снова доступен.
+    /// </summary>
+    private static void SingleInstanceChecks(Action<string, bool> check)
+    {
+        var keyId = "SELFTEST" + Guid.NewGuid().ToString("N").ToUpperInvariant();
+
+        static T OnOtherThread<T>(Func<T> action)
+        {
+            T result = default!;
+            var thread = new Thread(() => result = action());
+            thread.Start();
+            thread.Join();
+            return result;
+        }
+
+        using (var first = SingleInstance.TryAcquire(keyId, out _))
+        {
+            check("первый экземпляр захватывает ключ", first != null);
+            check("второй экземпляр с тем же ключом — отказ", OnOtherThread(() =>
+            {
+                using var second = SingleInstance.TryAcquire(keyId, out var error);
+                return second == null && error?.Contains("уже работает") == true;
+            }));
+            check("экземпляр с другим ключом не мешает", OnOtherThread(() =>
+            {
+                using var other = SingleInstance.TryAcquire(keyId + "X", out _);
+                return other != null;
+            }));
+        }
+
+        check("после завершения первого ключ снова доступен", OnOtherThread(() =>
+        {
+            using var again = SingleInstance.TryAcquire(keyId, out _);
+            return again != null;
+        }));
     }
 
     /// <summary>Подпись файла лицензий: временный ключ производителя, временный каталог.</summary>

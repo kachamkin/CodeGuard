@@ -54,6 +54,12 @@ catch (Exception ex)
 }
 
 var serverKeyId = Convert.ToHexString(CodeGuard.Protection.PayloadFormat.KeyIdOf(certificate));
+
+// Один экземпляр на ключ сервера: второй процесс с тем же ключом удвоил бы доступные подключения
+using var instance = SingleInstance.TryAcquire(serverKeyId, out var instanceError);
+if (instance == null)
+    return Fail(instanceError!);
+
 var catalog = new LicenseCatalog(licensesPath, vendorKey, serverKeyId);
 
 var options = new LicenseServerOptions
