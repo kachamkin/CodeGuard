@@ -19,16 +19,17 @@ $fail = 0
 function Check($n, $c, $d = "") { if ($c) { Write-Host "[ OK ] $n $d" } else { Write-Host "[FAIL] $n $d" -ForegroundColor Red; $script:fail++ } }
 function Served {
     for ($i = 0; $i -lt 20; $i++) {
-        try { return ,(Get-Product $Port (Join-Path $installFolder "server.cer") (Join-Path $out "client.pfx") "inst-client-1" "Demo") }
+        try { return ,(Get-Product $Port (Join-Path $installFolder "server.cer") (Join-Path $out "client.pfx") $password "Demo") }
         catch { $last = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
     }
     return $last
 }
 
 . (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
-foreach ($need in "client.cer", "client.pfx", "Demo.epf") {
+foreach ($need in "client.cer", "client.pfx", "client.password", "Demo.epf") {
     if (-not (Test-Path (Join-Path $out $need))) { throw "Сначала выполните test\installer\run.ps1 (нет $need)" }
 }
+$password = (Get-Content (Join-Path $out "client.password") -Raw).Trim()
 $vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
 if ((Test-Path $vsInstaller) -and (($env:PATH -split ";") -notcontains $vsInstaller)) { $env:PATH = "$vsInstaller;$env:PATH" }
 

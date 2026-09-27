@@ -19,7 +19,9 @@ $out = Join-Path $PSScriptRoot "out"
 $install = Join-Path $out "install"
 $subject = "CN=CodeGuard Setup Test"
 $serverSubject = "CN=CodeGuard Setup Test Server"
-$password = "setup-client-1"
+# Пароли тестовых PFX — случайные на каждый прогон: литералов паролей в репозитории нет
+$password = [guid]::NewGuid().ToString("N")
+$secondPassword = [guid]::NewGuid().ToString("N")
 $vendorKey = Join-Path $root "test\keys\vendor-test.key"
 $fail = 0
 function Check($name, $cond, $details = "") {
@@ -213,10 +215,10 @@ try {
     New-Item -ItemType Directory -Force -Path $copy | Out-Null
     Copy-Item (Join-Path $install "licenses.json"), (Join-Path $install "licenses.sig"), (Join-Path $install "server.cer") $copy
     Copy-Item (Join-Path $install "products") $copy -Recurse
-    & $pack newcert --out (Join-Path $out "second") --usage server --subject "CN=Second Server" --password "second-1" | Out-Null
+    & $pack newcert --out (Join-Path $out "second") --usage server --subject "CN=Second Server" --password $secondPassword | Out-Null
     $secondPort = $Port + 1
     $second = Start-Process -FilePath (Join-Path $install "CodeGuard.LicenseServer.exe") -PassThru -NoNewWindow `
-        -RedirectStandardOutput (Join-Path $out "second.log") -ArgumentList @("--cert", "`"$(Join-Path $out 'second.pfx')`"", "--cert-password", "second-1",
+        -RedirectStandardOutput (Join-Path $out "second.log") -ArgumentList @("--cert", "`"$(Join-Path $out 'second.pfx')`"", "--cert-password", $secondPassword,
         "--licenses", "`"$(Join-Path $copy 'licenses.json')`"", "--products", "`"$(Join-Path $copy 'products')`"", "--port", "$secondPort", "--state", "`"$(Join-Path $out 'state-copy')`"")
     try {
         Start-Sleep -Seconds 2

@@ -20,9 +20,10 @@ function Arp([switch]$All) { @(Get-ItemProperty "HKLM:\Software\Microsoft\Window
 
 . (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
 
-foreach ($need in "client.cer", "client.pfx", "Demo.epf") {
+foreach ($need in "client.cer", "client.pfx", "client.password", "Demo.epf") {
     if (-not (Test-Path (Join-Path $out $need))) { throw "Сначала выполните test\installer\run.ps1 (нет $need)" }
 }
+$password = (Get-Content (Join-Path $out "client.password") -Raw).Trim()
 # setup.exe собирается здесь же с тестовым ключом производителя (боевая сборка тестовую подпись не примет)
 $vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
 if ((Test-Path $vsInstaller) -and (($env:PATH -split ";") -notcontains $vsInstaller)) { $env:PATH = "$vsInstaller;$env:PATH" }
@@ -50,7 +51,7 @@ try {
     & (Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe") sign-licenses --in (Join-Path $installFolder "licenses.json") --key (Join-Path $root "test\keys\vendor-test.key") --yes 1 | Out-Null
     Start-Sleep -Seconds 4
     try {
-        $received = Get-Product $Port (Join-Path $installFolder "server.cer") (Join-Path $out "client.pfx") "inst-client-1" "Demo"
+        $received = Get-Product $Port (Join-Path $installFolder "server.cer") (Join-Path $out "client.pfx") $password "Demo"
         $original = [System.IO.File]::ReadAllBytes((Join-Path $out "Demo.epf"))
         Check "product fetched over TLS equals payload" ([System.Linq.Enumerable]::SequenceEqual([byte[]]$received, [byte[]]$original))
     } catch { Check "product fetched over TLS" $false $_.Exception.Message }

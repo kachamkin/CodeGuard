@@ -21,15 +21,26 @@ $dist = Join-Path $out "dist"
 $products = Join-Path $out "products"
 $packProject = Join-Path $root "tools\CodeGuard.Pack"
 $serverExe = Join-Path $root "tools\CodeGuard.LicenseServer\bin\Release\net10.0\win-x64\publish\CodeGuard.LicenseServer.exe"
-$userPassword = "user-secret-1"
-$strangerPassword = "stranger-2"
-$serverPassword = "server-secret-3"
+# Пароли тестовых PFX — случайные на каждый прогон (литералов паролей в репозитории нет); сохраняются в
+# out\passwords.json для -SkipPublish и test\prompt.ps1, которые работают с теми же PFX
+$passwordsFile = Join-Path $out "passwords.json"
+if ($SkipPublish) {
+    $saved = Get-Content $passwordsFile -Raw | ConvertFrom-Json
+    $userPassword = $saved.user; $strangerPassword = $saved.stranger; $serverPassword = $saved.server
+}
+else {
+    $userPassword = [guid]::NewGuid().ToString("N")
+    $strangerPassword = [guid]::NewGuid().ToString("N")
+    $serverPassword = [guid]::NewGuid().ToString("N")
+}
 $secretName = "Protected.epf"
 $product = "Protected"
 
 if (-not $SkipPublish) {
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $out, $products | Out-Null
+    @{ user = $userPassword; stranger = $strangerPassword; server = $serverPassword } | ConvertTo-Json |
+        Set-Content -Path $passwordsFile -Encoding ASCII
 
     Write-Host "Building packer and license server..."
     dotnet build $packProject -c Release -nologo -v q

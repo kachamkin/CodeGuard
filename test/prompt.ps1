@@ -7,8 +7,8 @@
 #   3) отмена          -> Извлечь возвращает "" и Отменено = Истина.
 # Скриншоты диалога сохраняются в test\out\prompt-*.png.
 param(
-    [string]$Password = "user-secret-1",
-    [string]$ServerPassword = "server-secret-3",
+    [string]$Password,          # по умолчанию — из test\out\passwords.json (случайные пароли, их пишет test\run.ps1)
+    [string]$ServerPassword,
     [int]$Port = 19781
 )
 
@@ -17,9 +17,13 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $out = Join-Path $PSScriptRoot "out"
 $hostExe = Join-Path $PSScriptRoot "host\host.exe"
 $serverExe = Join-Path $root "tools\CodeGuard.LicenseServer\bin\Release\net10.0\win-x64\publish\CodeGuard.LicenseServer.exe"
-if (-not (Test-Path $hostExe) -or -not (Test-Path (Join-Path $out "dist\CodeGuard.dll")) -or -not (Test-Path (Join-Path $out "server.pfx"))) {
-    throw "Сначала выполните test\run.ps1 (нужны host.exe, DLL, сертификаты и продукт)"
+if (-not (Test-Path $hostExe) -or -not (Test-Path (Join-Path $out "dist\CodeGuard.dll")) -or -not (Test-Path (Join-Path $out "server.pfx")) -or
+    -not (Test-Path (Join-Path $out "passwords.json"))) {
+    throw "Сначала выполните test\run.ps1 (нужны host.exe, DLL, сертификаты, пароли и продукт)"
 }
+$saved = Get-Content (Join-Path $out "passwords.json") -Raw | ConvertFrom-Json
+if (-not $Password) { $Password = $saved.user }
+if (-not $ServerPassword) { $ServerPassword = $saved.server }
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing @"

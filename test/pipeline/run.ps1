@@ -19,8 +19,9 @@ $dist = Join-Path $out "dist"
 $log = Join-Path $out "result.txt"
 $secret = Join-Path $out "Secret.epf"
 $products = Join-Path $out "products"
-$password = "user-secret-1"
-$serverPassword = "server-secret-4"
+# Пароли тестовых PFX — случайные на каждый прогон: литералов паролей в репозитории нет
+$password = [guid]::NewGuid().ToString("N")
+$serverPassword = [guid]::NewGuid().ToString("N")
 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
 
 $vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"

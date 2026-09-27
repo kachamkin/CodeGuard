@@ -1,7 +1,7 @@
 ﻿# Проверки сервера лицензий на уровне протокола (консольный сервер, сертификат из PFX — без TPM):
 #   1. срок клиентского сертификата истёк → сервер отказывает (проверяет сам, не только компонента);
 #   2. лимит одновременных соединений с одного адреса → лишние соединения сразу закрываются.
-# Требует опубликованного сервера; свои сертификаты и продукт создаёт во временном каталоге.
+# Сам публикует сервер с тестовым ключом производителя; свои сертификаты и продукт создаёт в out.
 param([int]$Port = 19860)
 
 $ErrorActionPreference = "Stop"
@@ -11,7 +11,8 @@ $out = Join-Path $PSScriptRoot "out"
 $server = Join-Path $root "tools\CodeGuard.LicenseServer\bin\Release\net10.0\win-x64\publish\CodeGuard.LicenseServer.exe"
 $pack = Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe"
 $vendor = Join-Path $root "test\keys\vendor-test.key"
-$serverPassword = "srv-1"; $clientPassword = "cli-1"
+# Пароли тестовых PFX — случайные на каждый прогон: литералов паролей в репозитории нет
+$serverPassword = [guid]::NewGuid().ToString("N"); $clientPassword = [guid]::NewGuid().ToString("N")
 $fail = 0
 function Check($n, $c, $d = "") { if ($c) { Write-Host "[ OK ] $n $d" } else { Write-Host "[FAIL] $n $d" -ForegroundColor Red; $script:fail++ } }
 . (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
@@ -35,8 +36,11 @@ function New-ExpiredClientPfx([string]$pfxPath, [string]$cerPath, [string]$passw
 
 $srv = $null
 try {
-    Write-Host "Building/using tools..."
+    Write-Host "Building packer and license server (test vendor key)..."
     dotnet build (Join-Path $root "tools\CodeGuard.Pack") -c Release -nologo -v q | Out-Null
+    # Сервер — всегда с тестовым ключом производителя: после боевой сборки в bin\Release лежит сервер с боевым ключом
+    dotnet publish (Join-Path $root "tools\CodeGuard.LicenseServer") -c Release -nologo -v q "-p:SkipSigning=true" "-p:VendorPublicKeyFile=$(Join-Path $root 'test\keys\vendor-test.pub')" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "license server publish failed" }
 
     # Сертификат сервера, клиент с действующим сроком, продукт
     $serverOut = & $pack newcert --out (Join-Path $out "server") --usage server --password $serverPassword

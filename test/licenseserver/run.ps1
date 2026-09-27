@@ -24,8 +24,9 @@ $log = Join-Path $out "result.txt"
 $secret = Join-Path $out "Secret.epf"
 $pfx = Join-Path $out "user.pfx"
 $serverCer = Join-Path $out "server.cer"
-$password = "lease-secret-1"
-$serverPassword = "server-secret-1"
+# Пароли тестовых PFX — случайные на каждый прогон: литералов паролей в репозитории нет
+$password = [guid]::NewGuid().ToString("N")
+$serverPassword = [guid]::NewGuid().ToString("N")
 $subject = "CN=CodeGuard Lease Test"
 $futureIso = (Get-Date).AddYears(1).ToString('yyyy-MM-dd')
 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
