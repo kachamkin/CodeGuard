@@ -31,6 +31,7 @@ public sealed partial class LicenseCatalog
     private readonly string? _path;
     private readonly ECDsa? _vendorKey;
     private readonly string _serverKeyId = string.Empty;
+    private readonly ServerState? _serverState;
     private volatile State _state;
 
     private sealed record State(IReadOnlyDictionary<string, LicenseRecord> ByKeyId, string? ActivationError);
@@ -40,12 +41,16 @@ public sealed partial class LicenseCatalog
     [JsonSerializable(typeof(LicenseFile))]
     private sealed partial class LicenseJsonContext : JsonSerializerContext;
 
-    /// <summary>Каталог из подписанного файла. Ошибки активации не бросаются — см. ActivationError.</summary>
-    public LicenseCatalog(string path, ECDsa vendorKey, string serverKeyId)
+    /// <summary>
+    /// Каталог из подписанного файла. serverState — защита от отката к старому подписанному файлу (по version)
+    /// и учёт срока действия самого файла (fileExpires). Ошибки активации не бросаются — см. ActivationError.
+    /// </summary>
+    public LicenseCatalog(string path, ECDsa vendorKey, string serverKeyId, ServerState serverState)
     {
         _path = path;
         _vendorKey = vendorKey;
         _serverKeyId = Normalize(serverKeyId);
+        _serverState = serverState;
         _state = Load();
     }
 
@@ -106,6 +111,14 @@ public sealed partial class LicenseCatalog
             if (!string.Equals(Normalize(file.ServerKeyId ?? string.Empty), _serverKeyId, StringComparison.Ordinal))
                 return NotActivated("файл лицензий выпущен для другого сервера (serverKeyId " + file.ServerKeyId + ", у этого сервера " + _serverKeyId + ")");
 
+            // Срок действия самого файла лицензий (не путать со сроком отдельных лицензий): ограничивает окно отката
+            if (file.FileExpires is { } fileExpires && DateOnly.FromDateTime(DateTime.UtcNow) > fileExpires)
+                return NotActivated("срок действия файла лицензий истёк " + fileExpires.ToString("dd.MM.yyyy") + " — нужен новый подписанный файл");
+
+            // Защита от отката: версия файла не может быть ниже уже принятой этим сервером
+            if (_serverState != null && !_serverState.TryAcceptVersion(file.Version, out var rollback))
+                return NotActivated(rollback!);
+
             return new State(Index(Parse(file)), null);
         }
         catch (Exception ex)
@@ -142,6 +155,8 @@ public sealed partial class LicenseCatalog
     private sealed class LicenseFile
     {
         public string? ServerKeyId { get; init; }
+        public long Version { get; init; }
+        public DateOnly? FileExpires { get; init; }
         public List<LicenseDto>? Licenses { get; init; }
     }
 

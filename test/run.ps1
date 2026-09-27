@@ -98,14 +98,25 @@ try {
     Write-Host "Starting license server on port $Port..."
     $server = Start-Process -FilePath $serverExe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $out "server.log") -ArgumentList @(
         "--licenses", "`"$(Join-Path $out 'licenses.json')`"", "--products", "`"$products`"", "--port", "$Port",
-        "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $serverPassword)
+        "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $serverPassword, "--state", "`"$(Join-Path $out 'state')`"")
     Start-Sleep -Seconds 2
     if ($server.HasExited) { Get-Content (Join-Path $out "server.log") | Write-Host; throw "license server exited" }
+
+    # Брошенная старая копия (имитация сбоя): при следующем Извлечь она должна удалиться
+    $cgTemp = Join-Path $env:TEMP "CodeGuard"
+    New-Item -ItemType Directory -Force -Path $cgTemp | Out-Null
+    $staleDir = Join-Path $cgTemp "stale-0000000000000000000000000000dead"
+    New-Item -ItemType Directory -Force -Path $staleDir | Out-Null
+    Set-Content -Path (Join-Path $staleDir "old.epf") -Value "x"
+    (Get-Item $staleDir).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddDays(-2)
 
     Write-Host "Running host.exe..."
     & .\host.exe (Join-Path $dist "CodeGuard.dll") "127.0.0.1:$Port" (Join-Path $out "server.cer") $product `
         (Join-Path $out "user.pfx") $userPassword (Join-Path $out $secretName) $secretName (Join-Path $out "stranger.pfx") $strangerPassword
     $code = $LASTEXITCODE
+
+    if (Test-Path $staleDir) { Write-Host "  [FAIL] stale extract not cleaned up" -ForegroundColor Red; if ($code -eq 0) { $code = 1 } }
+    else { Write-Host "  [ OK ] stale extract cleaned up on next Извлечь" }
     exit $code
 }
 finally {

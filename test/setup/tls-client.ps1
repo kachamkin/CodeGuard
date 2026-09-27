@@ -25,6 +25,12 @@ function Get-Product([int]$port, [string]$serverCerPath, [string]$clientPfx, [st
         $content = New-Object byte[] $length
         $read = 0
         while ($read -lt $length) { $n = $ssl.Read($content, $read, $length - $read); if ($n -le 0) { break }; $read += $n }
+        # Освобождаем аренду, как это делает компонента (иначе каждый вызов занимал бы отдельный слот)
+        try {
+            $release = [System.Text.Encoding]::UTF8.GetBytes("RELEASE`t$($parts[1])`n")
+            $ssl.Write($release, 0, $release.Length); $ssl.Flush()
+            while (($b = $ssl.ReadByte()) -ge 0 -and $b -ne 10) { }
+        } catch { }
         return ,$content
     }
     finally {

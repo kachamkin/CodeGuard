@@ -46,9 +46,19 @@ internal static class Remove
         {
             try
             {
-                log.Info(ServerCert.RemoveFromTpm(options.Get("key-name") ?? ServerCert.DefaultKeyName)
-                    ? "Ключ сервера удалён из TPM, сертификат — из LocalMachine\\My"
-                    : "Ключа сервера в TPM нет");
+                var keyId = ServerCert.RemoveFromTpm(options.Get("key-name") ?? ServerCert.DefaultKeyName);
+                if (keyId != null)
+                {
+                    log.Info("Ключ сервера удалён из TPM, сертификат — из LocalMachine\\My");
+                    // Состояние (защита от отката/часов) осмысленно только при этом ключе — убираем вместе с ним
+                    var stateDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CodeGuard", "state");
+                    foreach (var suffix in new[] { ".state", ".state.tmp" })
+                        File.Delete(Path.Combine(stateDir, keyId + suffix));
+                }
+                else
+                {
+                    log.Info("Ключа сервера в TPM нет");
+                }
             }
             catch (Exception ex)
             {

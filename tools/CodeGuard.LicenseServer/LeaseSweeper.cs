@@ -6,20 +6,29 @@ namespace CodeGuard.LicenseServer;
 /// Фоновая служба: периодически чистит просроченные аренды и перечитывает файл лицензий и его подпись
 /// при изменении (так подхватывается подписанный файл, положенный после установки, — активация).
 /// </summary>
-public sealed class LeaseSweeper(LeaseManager leases, LicenseCatalog catalog, ILogger<LeaseSweeper> logger,
-    LicenseServerOptions options) : BackgroundService
+public sealed class LeaseSweeper(LeaseManager leases, LicenseCatalog catalog, ServerState state,
+    ILogger<LeaseSweeper> logger, LicenseServerOptions options) : BackgroundService
 {
+    // Допуск на законные подвижки часов (NTP, ручная правка); перевод для продления лицензий заметно больше
+    private static readonly TimeSpan ClockSkew = TimeSpan.FromHours(1);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("Сервер лицензий запущен. KeyId сервера: {ServerKeyId}. Ключ производителя: {Vendor}. TTL аренды: {Ttl}.",
             options.ServerKeyId, options.VendorKeyFingerprint, options.LeaseTtl);
         LogActivation(catalog.ActivationError);
+        CheckClock();
 
-        var lastWrite = FilesTimestamp();
+        var lastWrite = FilesSignature();
         var lastSweep = DateTimeOffset.Now;
 
         while (!stoppingToken.IsCancellationRequested)
         {
+            var wasClockError = state.ClockError;
+            state.ObserveTime(DateTimeOffset.UtcNow, ClockSkew, out _);
+            if (state.ClockError != wasClockError)
+                CheckClock();
+
             if (DateTimeOffset.Now - lastSweep >= options.SweepInterval)
             {
                 lastSweep = DateTimeOffset.Now;
@@ -28,7 +37,7 @@ public sealed class LeaseSweeper(LeaseManager leases, LicenseCatalog catalog, IL
                     logger.LogInformation("Освобождено просроченных аренд: {Removed}. Активных: {Active}.", removed, leases.TotalActive);
             }
 
-            var current = FilesTimestamp();
+            var current = FilesSignature();
             if (current != lastWrite)
             {
                 lastWrite = current;
@@ -48,6 +57,14 @@ public sealed class LeaseSweeper(LeaseManager leases, LicenseCatalog catalog, IL
         logger.LogInformation("Сервер лицензий остановлен.");
     }
 
+    private void CheckClock()
+    {
+        if (state.ClockError is { } error)
+            logger.LogWarning("Часы: {Error}. Продукты не выдаются, пока время не вернётся вперёд.", error);
+        else
+            logger.LogInformation("Часы в порядке (последнее время {LastSeen:u}).", state.LastSeenUtc.UtcDateTime);
+    }
+
     private void LogActivation(string? error)
     {
         if (error == null)
@@ -57,22 +74,28 @@ public sealed class LeaseSweeper(LeaseManager leases, LicenseCatalog catalog, IL
                 error, options.ServerKeyId);
     }
 
-    /// <summary>Отметка изменения licenses.json и licenses.sig (важно и то, и другое).</summary>
-    private (DateTime, DateTime) FilesTimestamp()
+    /// <summary>
+    /// Признак содержимого licenses.json и licenses.sig — SHA-256 обоих файлов. По времени/размеру полагаться нельзя:
+    /// при быстрой замене (откат к другой версии) метка времени NTFS может совпасть, а длина у соседних версий равна.
+    /// Файлы крошечные, хэш дешёвый.
+    /// </summary>
+    private string FilesSignature()
     {
         if (options.LicensesPath == null)
-            return default;
-        return (Stamp(options.LicensesPath), Stamp(LicenseCatalog.SignaturePathFor(options.LicensesPath)));
+            return string.Empty;
+        return Hash(options.LicensesPath) + "|" + Hash(LicenseCatalog.SignaturePathFor(options.LicensesPath));
 
-        static DateTime Stamp(string path)
+        static string Hash(string path)
         {
             try
             {
-                return File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+                return File.Exists(path)
+                    ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)))
+                    : "-";
             }
             catch
             {
-                return DateTime.MinValue;
+                return "?";
             }
         }
     }

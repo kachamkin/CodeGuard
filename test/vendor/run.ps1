@@ -19,7 +19,8 @@ function New-Licenses([string]$path) {
     [System.IO.File]::Delete([System.IO.Path]::ChangeExtension($path, ".sig"))
 }
 
-if (Test-Path $out) { Get-ChildItem $out | ForEach-Object { [System.IO.File]::Delete($_.FullName) } } else { New-Item -ItemType Directory $out | Out-Null }
+if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+New-Item -ItemType Directory $out | Out-Null
 dotnet build (Join-Path $root "tools\CodeGuard.Pack") -c Release -nologo -v q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "pack build failed" }
 

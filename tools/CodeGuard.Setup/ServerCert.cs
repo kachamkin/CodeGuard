@@ -89,16 +89,21 @@ internal static class ServerCert
         return CngKey.Create(CngAlgorithm.Rsa, keyName, parameters);
     }
 
-    /// <summary>Удаляет сертификат сервера из LocalMachine\My и ключ из TPM. false — ключа не было.</summary>
-    public static bool RemoveFromTpm(string keyName)
+    /// <summary>
+    /// Удаляет сертификат сервера из LocalMachine\My и ключ из TPM. Возвращает KeyId удалённого ключа (hex)
+    /// или null, если ключа не было — по нему вызывающий убирает и файл состояния сервера.
+    /// </summary>
+    public static string? RemoveFromTpm(string keyName)
     {
         if (!CngKey.Exists(keyName, Tpm, CngKeyOpenOptions.MachineKey))
-            return false;
+            return null;
 
+        string keyId;
         using var key = CngKey.Open(keyName, Tpm, CngKeyOpenOptions.MachineKey);
         using (var rsa = new RSACng(key))
         {
             var spki = rsa.ExportSubjectPublicKeyInfo();
+            keyId = Convert.ToHexString(SHA256.HashData(spki));
             using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
             store.Open(OpenFlags.ReadWrite);
             foreach (var certificate in store.Certificates)
@@ -109,6 +114,6 @@ internal static class ServerCert
         }
 
         key.Delete();
-        return true;
+        return keyId;
     }
 }

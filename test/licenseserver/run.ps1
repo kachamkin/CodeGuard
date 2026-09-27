@@ -131,7 +131,7 @@ try {
     Write-Host "Starting mutual-TLS license server on port $Port..."
     $srvOut = Join-Path $out "server.log"
     $server = Start-Process -FilePath $serverExe -ArgumentList @("--licenses", "`"$serverLic`"", "--products", "`"$products`"",
-        "--port", "$Port", "--ttl", "300", "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $serverPassword) `
+        "--port", "$Port", "--ttl", "300", "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $serverPassword, "--state", "`"$(Join-Path $out 'state-main')`"") `
         -PassThru -NoNewWindow -RedirectStandardOutput $srvOut
     Start-Sleep -Seconds 2
     if ($server.HasExited) { Get-Content $srvOut | Write-Host; throw "license server exited" }
@@ -141,7 +141,7 @@ try {
     Write-Host "Starting rogue TLS server (different cert) on port $roguePort..."
     $rogueOut = Join-Path $out "rogue.log"
     $rogue = Start-Process -FilePath $serverExe -ArgumentList @("--licenses", "`"$serverLic`"", "--products", "`"$products`"",
-        "--port", "$roguePort", "--ttl", "300", "--cert", "`"$(Join-Path $out 'rogue.pfx')`"", "--cert-password", $serverPassword) `
+        "--port", "$roguePort", "--ttl", "300", "--cert", "`"$(Join-Path $out 'rogue.pfx')`"", "--cert-password", $serverPassword, "--state", "`"$(Join-Path $out 'state-rogue')`"") `
         -PassThru -NoNewWindow -RedirectStandardOutput $rogueOut
     Start-Sleep -Seconds 1
 

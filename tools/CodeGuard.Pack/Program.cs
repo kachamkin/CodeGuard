@@ -33,7 +33,8 @@ internal static class Program
                 "newcert" => NewCert(options),
                 "newvendorkey" => VendorLicensing.NewVendorKey(options.Require("out"), options.Get("password"), options.Get("format")),
                 "sign-licenses" => VendorLicensing.SignLicenses(options.Require("in"), options.Get("key"), options.Get("key-thumbprint"),
-                    options.Get("password"), options.Get("server-keyid"), options.Get("yes") is "1" or "true" or "yes"),
+                    options.Get("password"), options.Get("server-keyid"), options.Get("version"), options.Get("file-expires"),
+                    options.Get("bump") is "1" or "true" or "yes", options.Get("yes") is "1" or "true" or "yes"),
                 "verify-licenses" => VendorLicensing.VerifyLicenses(options.Require("in"), options.Require("pub"), options.Get("server-keyid")),
                 "keyid" => KeyId(options),
                 _ => Usage(),
@@ -178,9 +179,10 @@ internal static class Program
                             (импортировать в хранилище неэкспортируемым, подписывать по отпечатку);
                             <база>.pub — открытый ключ, встраивается в сервер
               sign-licenses --in licenses.json (--key vendor.key|vendor.pfx [--password <п>] | --key-thumbprint <отпечаток>)
-                            [--server-keyid <hex>] [--yes 1]
-                            показывает все условия и после подтверждения вписывает serverKeyId и пишет licenses.sig;
-                            --yes 1 — без вопроса (для скриптов). Подписывайте свой эталонный файл, а не присланный.
+                            [--server-keyid <hex>] [--version N | --bump 1] [--file-expires ГГГГ-ММ-ДД] [--yes 1]
+                            показывает условия (в т. ч. версию и срок файла) и после подтверждения пишет licenses.sig;
+                            версия защищает от отката (сервер не примет ниже принятой), --bump увеличивает на 1;
+                            --file-expires ограничивает окно отката. Подписывайте свой эталонный файл, а не присланный.
               verify-licenses --in licenses.json --pub vendor.pub [--server-keyid <hex>]
                             проверка подписанного файла так же, как на сервере (перед отправкой заказчику)
               keyid         --cert <server.cer|client.cer> — KeyId сертификата (сверка с activation.txt)

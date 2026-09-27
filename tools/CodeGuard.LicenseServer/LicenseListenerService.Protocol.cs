@@ -46,6 +46,13 @@ public sealed partial class LicenseListenerService
             return;
         }
 
+        if (state.ClockError != null)
+        {
+            logger.LogWarning("{Remote}: отказ — {Error}", remote, state.ClockError);
+            await WriteLineAsync(stream, "DENY\tСистемное время сервера недостоверно", token);
+            return;
+        }
+
         var license = licenses.Find(keyId);
         if (license == null)
         {

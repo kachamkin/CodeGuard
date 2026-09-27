@@ -168,7 +168,7 @@ function Answer([IntPtr]$dialog, [string]$password, [string]$screenshot) {
 # Сервер лицензий на время проверки (артефакты test\run.ps1)
 $server = Start-Process -FilePath $serverExe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $out "prompt-server.log") -ArgumentList @(
     "--licenses", "`"$(Join-Path $out 'licenses.json')`"", "--products", "`"$(Join-Path $out 'products')`"", "--port", "$Port",
-    "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $ServerPassword)
+    "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $ServerPassword, "--state", "`"$(Join-Path $out 'state')`"")
 Start-Sleep -Seconds 2
 if ($server.HasExited) { throw "license server exited" }
 

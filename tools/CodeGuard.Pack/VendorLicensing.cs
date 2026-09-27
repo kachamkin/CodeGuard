@@ -91,7 +91,7 @@ internal static class VendorLicensing
     /// производителя, от заказчика берётся только KeyId сервера (--server-keyid), а не его копия файла.
     /// </summary>
     public static int SignLicenses(string licensesPath, string? keyPath, string? keyThumbprint, string? password,
-        string? serverKeyId, bool assumeYes)
+        string? serverKeyId, string? version, string? fileExpires, bool bumpVersion, bool assumeYes)
     {
         if (!File.Exists(licensesPath))
             throw new FileNotFoundException("Файл лицензий не найден: " + licensesPath);
@@ -110,6 +110,30 @@ internal static class VendorLicensing
         if (root["licenses"] is not JsonArray { Count: > 0 } licenses)
             throw new InvalidOperationException("В файле нет лицензий");
 
+        // Версия: защита от отката. --version задаёт явно; --bump увеличивает текущую на 1; иначе берётся из файла.
+        var currentVersion = TryLong(root["version"]) ?? 0;
+        long newVersion;
+        if (!string.IsNullOrWhiteSpace(version))
+            newVersion = long.Parse(version);
+        else if (bumpVersion)
+            newVersion = currentVersion + 1;
+        else
+            newVersion = currentVersion;
+        if (newVersion < 0)
+            throw new ArgumentException("Версия не может быть отрицательной");
+        root["version"] = newVersion;
+
+        // Срок действия самого файла (окно отката); пустая строка убирает поле
+        if (fileExpires != null)
+        {
+            if (fileExpires.Length == 0)
+                root.Remove("fileExpires");
+            else
+                root["fileExpires"] = DateOnly.ParseExact(fileExpires, "yyyy-MM-dd").ToString("yyyy-MM-dd");
+        }
+
+        var fileExpiresText = root["fileExpires"]?.GetValue<string>();
+
         // Ключ загружается до подтверждения: неверный пароль или отпечаток обнаружится сразу
         using var signer = VendorSigner.Open(keyPath, keyThumbprint, password);
         var key = signer.Key;
@@ -119,6 +143,8 @@ internal static class VendorLicensing
         Console.WriteLine("Сервер:    serverKeyId " + boundTo +
             (!string.IsNullOrWhiteSpace(previousKeyId) && !string.Equals(previousKeyId, boundTo, StringComparison.OrdinalIgnoreCase)
                 ? "   (в файле был " + previousKeyId + " — будет заменён)" : string.Empty));
+        Console.WriteLine("Версия:    " + newVersion + (newVersion != currentVersion ? "   (была " + currentVersion + "; сервер не примет версию ниже принятой)" : string.Empty));
+        Console.WriteLine("Файл до:   " + (string.IsNullOrEmpty(fileExpiresText) ? "без срока (рекомендуется задать --file-expires)" : fileExpiresText));
         Console.WriteLine("Ключ:      производителя " + Fingerprint(key) + " (" + signer.Source + ")");
         Console.WriteLine("Лицензий:  " + licenses.Count);
         var number = 0;
@@ -211,8 +237,18 @@ internal static class VendorLicensing
             return 1;
         }
 
+        var fileExpires = root?["fileExpires"]?.GetValue<string>();
+        if (!string.IsNullOrWhiteSpace(fileExpires) && DateOnly.TryParseExact(fileExpires, "yyyy-MM-dd", out var fe)
+            && DateOnly.FromDateTime(DateTime.UtcNow) > fe)
+        {
+            Console.WriteLine("СРОК ФАЙЛА ИСТЁК: fileExpires " + fileExpires + " (сервер отвергнет)");
+            return 1;
+        }
+
         Console.WriteLine("Подпись действительна (ключ производителя " + Fingerprint(key) + ")");
         Console.WriteLine("Сервер:    serverKeyId " + boundTo);
+        Console.WriteLine("Версия:    " + (TryLong(root?["version"]) ?? 0));
+        Console.WriteLine("Файл до:   " + (string.IsNullOrEmpty(fileExpires) ? "без срока" : fileExpires));
         var number = 0;
         foreach (var license in root?["licenses"] as JsonArray ?? new JsonArray())
             Console.WriteLine("  " + ++number + ". " + DescribeLicense(license as JsonObject ?? new JsonObject()));
@@ -243,6 +279,9 @@ internal static class VendorLicensing
             " | подключений: " + (maxConnections == 0 ? "без ограничения" : maxConnections.ToString()) +
             " | продукты: " + products;
     }
+
+    private static long? TryLong(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<long>(out var n) ? n : null;
 
     private static string Fingerprint(ECDsa key) =>
         Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo()), 0, 8);

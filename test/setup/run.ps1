@@ -85,6 +85,8 @@ try {
     Check "activation.txt written" (Test-Path (Join-Path $install "activation.txt"))
     $machineCert = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq $serverSubject } | Select-Object -First 1
     Check "server cert in LocalMachine\My" ($null -ne $machineCert)
+    # KeyId сервера (им же именуется файл состояния) — из activation.txt, как его вычислил установщик
+    $serverKeyId = ([regex]::Match((Get-Content (Join-Path $install "activation.txt") -Raw), 'KeyId сервера:\s+([0-9A-F]+)')).Groups[1].Value
     $provider = & certutil -store My $machineCert.Thumbprint 2>$null | Select-String "Provider|Поставщик" | ForEach-Object { $_.Line.Trim() }
     Check "server key lives in TPM (Platform Crypto Provider)" (($provider -join " ") -match "Platform Crypto Provider") ($provider -join "; ")
     $exportable = $true
@@ -111,8 +113,29 @@ try {
     $r = Wait-Answer { param($x) $x -is [string] -and $x -match "не активирован" }
     Check "tampered file: product not served" ($r -is [string] -and $r -match "не активирован") "$r"
     [System.IO.File]::WriteAllBytes($licPath, $signed)
-    $r = Wait-Answer { param($x) $x -is [byte[]] }
-    Check "original signed file restored: served again" ($r -is [byte[]])
+    $r = Wait-Answer { param($x) $x -is [byte[]] } 20
+    Check "original signed file restored: served again" ($r -is [byte[]]) "$(if ($r -isnot [byte[]]) { $r })"
+
+    Write-Host ""
+    Write-Host "=== rollback: replay an older signed licenses file ==="
+    # Черновик подписан как версия 1. Сохраняем эту подписанную версию, затем выпускаем версию 2 и пытаемся
+    # вернуть версию 1 — сервер (по устойчивому подписанному состоянию) должен отвергнуть откат.
+    $sigPath = Join-Path $install "licenses.sig"
+    $v1lic = [System.IO.File]::ReadAllBytes($licPath); $v1sig = [System.IO.File]::ReadAllBytes($sigPath)
+    & $pack sign-licenses --in $licPath --key $vendorKey --version 2 --yes 1 | Out-Null
+    Check "signed version 2" (((Get-Content $licPath -Raw) -match '"version": 2') -and $LASTEXITCODE -eq 0)
+    $r = Wait-Answer { param($x) $x -is [byte[]] } 20
+    Check "version 2 served" ($r -is [byte[]]) "$(if ($r -isnot [byte[]]) { $r })"
+    # Дать серверу гарантированно перечитать и зафиксировать версию 2 (иначе откат ниже подменит файл раньше свипа)
+    $stateFile = Join-Path $env:ProgramData ("CodeGuard\state\" + $serverKeyId + ".state")
+    for ($i = 0; $i -lt 20 -and -not ((Test-Path $stateFile) -and ([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($stateFile)) -match "version=2")); $i++) { Start-Sleep -Milliseconds 500 }
+    Check "server persisted version 2" ((Test-Path $stateFile) -and ([System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($stateFile)) -match "version=2"))
+    [System.IO.File]::WriteAllBytes($licPath, $v1lic); [System.IO.File]::WriteAllBytes($sigPath, $v1sig)  # откат к версии 1
+    $r = Wait-Answer { param($x) $x -is [string] -and $x -match "не активирован" } 20
+    Check "rollback to version 1 refused" ($r -is [string] -and $r -match "не активирован") "$(if ($r -isnot [string]) { 'served (byte[])' } else { $r })"
+    & $pack sign-licenses --in $licPath --key $vendorKey --version 2 --yes 1 | Out-Null   # вернуть версию 2
+    $r = Wait-Answer { param($x) $x -is [byte[]] } 20
+    Check "reissued version 2 served again" ($r -is [byte[]]) "$(if ($r -isnot [byte[]]) { $r })"
 
     Write-Host ""
     Write-Host "=== second instance on the same machine (same TPM key) ==="
@@ -192,7 +215,7 @@ try {
     $secondPort = $Port + 1
     $second = Start-Process -FilePath (Join-Path $install "CodeGuard.LicenseServer.exe") -PassThru -NoNewWindow `
         -RedirectStandardOutput (Join-Path $out "second.log") -ArgumentList @("--cert", "`"$(Join-Path $out 'second.pfx')`"", "--cert-password", "second-1",
-        "--licenses", "`"$(Join-Path $copy 'licenses.json')`"", "--products", "`"$(Join-Path $copy 'products')`"", "--port", "$secondPort")
+        "--licenses", "`"$(Join-Path $copy 'licenses.json')`"", "--products", "`"$(Join-Path $copy 'products')`"", "--port", "$secondPort", "--state", "`"$(Join-Path $out 'state-copy')`"")
     try {
         Start-Sleep -Seconds 2
         try { $x = Get-Product $secondPort (Join-Path $out "second.cer") (Join-Path $out "client.pfx") $password "Secret"; $r = "served" } catch { $r = $_.Exception.Message }

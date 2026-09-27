@@ -1,3 +1,4 @@
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using CodeGuard.Native;
@@ -134,7 +135,15 @@ public sealed partial class CodeGuardAddIn
         _leaseClientCertificate = null;
     }
 
-    /// <summary>Файл кладётся в собственный подкаталог %TEMP%\CodeGuard\, чтобы сохранить исходное имя без коллизий.</summary>
+    // Брошенные копии старше этого возраста (после сбоя/если 1С не удалила файл) убираются при следующем Извлечь.
+    // Порог с запасом больше времени жизни любой обработки в сеансе, чтобы не удалить используемый файл.
+    private static readonly TimeSpan StaleAfter = TimeSpan.FromHours(12);
+
+    /// <summary>
+    /// Файл кладётся в собственный подкаталог %TEMP%\CodeGuard\ (сохраняет имя без коллизий). Каталог CodeGuard
+    /// ограничивается текущим пользователем, а брошенные старые копии удаляются — расшифрованные данные не
+    /// накапливаются в общедоступном месте.
+    /// </summary>
     private static string WriteToTemp(string fileName, byte[] content)
     {
         var name = Path.GetFileName(fileName);
@@ -143,11 +152,71 @@ public sealed partial class CodeGuardAddIn
         if (string.IsNullOrWhiteSpace(name))
             name = "product.bin";
 
-        var directory = Path.Combine(Path.GetTempPath(), "CodeGuard", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "CodeGuard");
+        CreateRestrictedRoot(root);
+        CleanStale(root);
+
+        var directory = Path.Combine(root, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
 
         var path = Path.Combine(directory, name);
         File.WriteAllBytes(path, content);
         return path;
+    }
+
+    /// <summary>Создаёт каталог CodeGuard с доступом только для текущего пользователя (best-effort).</summary>
+    private static void CreateRestrictedRoot(string root)
+    {
+        if (Directory.Exists(root))
+            return;
+
+        try
+        {
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false); // убрать унаследованный широкий доступ
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            if (identity.User != null)
+                security.AddAccessRule(new FileSystemAccessRule(identity.User,
+                    FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(
+                new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null),
+                FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+
+            FileSystemAclExtensions.CreateDirectory(security, root);
+        }
+        catch
+        {
+            Directory.CreateDirectory(root); // не удалось задать ACL — каталог всё равно нужен (%TEMP% и так пер-пользователя)
+        }
+    }
+
+    /// <summary>Удаляет подкаталоги CodeGuard старше StaleAfter (брошенные копии), не трогая свежие.</summary>
+    private static void CleanStale(string root)
+    {
+        if (!Directory.Exists(root))
+            return;
+
+        var cutoff = DateTime.UtcNow - StaleAfter;
+        try
+        {
+            foreach (var directory in Directory.EnumerateDirectories(root))
+            {
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(directory) < cutoff)
+                        Directory.Delete(directory, recursive: true);
+                }
+                catch
+                {
+                    // занят или нет прав — пропускаем
+                }
+            }
+        }
+        catch
+        {
+            // перечисление не удалось — не критично
+        }
     }
 }

@@ -60,7 +60,21 @@ using var instance = SingleInstance.TryAcquire(serverKeyId, out var instanceErro
 if (instance == null)
     return Fail(instanceError!);
 
-var catalog = new LicenseCatalog(licensesPath, vendorKey, serverKeyId);
+// Устойчивое состояние: наибольшая принятая версия файла лицензий (откат) и последнее время (перевод часов)
+var stateDir = GetOption(args, "--state") ?? ServerState.DefaultDirectory;
+ServerState state;
+try
+{
+    state = ServerState.Load(stateDir, serverKeyId, certificate, DateTimeOffset.UtcNow, out var stateNote);
+    if (stateNote != null)
+        Console.Error.WriteLine("Состояние сервера: " + stateNote);
+}
+catch (Exception ex)
+{
+    return Fail("Ошибка состояния сервера: " + ex.Message);
+}
+
+var catalog = new LicenseCatalog(licensesPath, vendorKey, serverKeyId, state);
 
 var options = new LicenseServerOptions
 {
@@ -72,6 +86,7 @@ var products = new ProductCatalog(productsPath, certificate);
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o => o.ServiceName = "CodeGuard License Server");
 builder.Services.AddSingleton(options);
+builder.Services.AddSingleton(state);
 builder.Services.AddSingleton(catalog);
 builder.Services.AddSingleton(products);
 builder.Services.AddSingleton(certificate);

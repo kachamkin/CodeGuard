@@ -1,6 +1,9 @@
 using System.Security.Cryptography.X509Certificates;
 using CodeGuard.Native;
 
+// Компонента работает только под Windows (Native API 1С, Win32-диалог, хранилище сертификатов, ACL)
+[assembly: System.Runtime.Versioning.SupportedOSPlatform("windows")]
+
 namespace CodeGuard;
 
 /// <summary>

@@ -10,7 +10,8 @@ public sealed record LeaseResult(bool Granted, string? LeaseId, DateTimeOffset E
 /// Учёт аренды подключений по лицензиям. Клиент (компонента от имени сеанса 1С) берёт аренду по KeyId
 /// своего сертификата; сервер проверяет наличие лицензии, срок и число уже занятых слотов. Аренда живёт
 /// ограниченное время (TTL) и продлевается heartbeat'ом — если клиент пропал, слот освобождается сам.
-/// Повторный запрос тем же клиентом по тому же ключу не занимает второй слот, а продлевает имеющийся.
+/// Каждый Acquire занимает отдельный слот (честная компонента освобождает прежнюю аренду перед новым Извлечь):
+/// иначе несколько сеансов с одинаковым ИдентификаторомКлиента уместились бы в один слот и обошли лимит.
 /// Класс потокобезопасен.
 /// </summary>
 public sealed class LeaseManager(LicenseCatalog catalog, TimeSpan ttl)
@@ -35,15 +36,6 @@ public sealed class LeaseManager(LicenseCatalog catalog, TimeSpan ttl)
                 return LeaseResult.Deny("Нет лицензии для этого сертификата", 0, 0);
             if (license.IsExpired(DateOnly.FromDateTime(now.LocalDateTime)))
                 return LeaseResult.Deny("Срок действия лицензии истёк " + license.Expires!.Value.ToString("dd.MM.yyyy"), 0, license.MaxConnections);
-
-            // Тот же клиент по тому же ключу — продлеваем, а не занимаем второй слот
-            var existing = _leases.Values.FirstOrDefault(l => l.KeyId == keyId && l.ClientId == clientId);
-            if (existing != null)
-            {
-                var renewed = existing with { Expires = now + ttl };
-                _leases[renewed.LeaseId] = renewed;
-                return Grant(renewed, keyId, license.MaxConnections);
-            }
 
             var active = CountActive(keyId);
             if (license.MaxConnections > 0 && active >= license.MaxConnections)

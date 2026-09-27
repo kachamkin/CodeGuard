@@ -12,7 +12,7 @@ namespace CodeGuard.LicenseServer;
 /// Протокол описан в README.md, раздел «Протокол».
 /// </summary>
 public sealed partial class LicenseListenerService(LeaseManager leases, LicenseCatalog licenses, ProductCatalog products,
-    X509Certificate2 serverCertificate, LicenseServerOptions options, ILogger<LicenseListenerService> logger)
+    ServerState state, X509Certificate2 serverCertificate, LicenseServerOptions options, ILogger<LicenseListenerService> logger)
     : BackgroundService
 {
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);

@@ -111,7 +111,7 @@ $serverKeyId = ([regex]::Match(($serverOut -join "`n"), 'KeyId=([0-9A-Fa-f]+)'))
 if ($LASTEXITCODE -ne 0) { throw "sign-licenses failed" }
 $server = Start-Process -FilePath $serverExe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $out "server.log") -ArgumentList @(
     "--licenses", "`"$(Join-Path $out 'licenses.json')`"", "--products", "`"$products`"", "--port", "$Port",
-    "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $serverPassword)
+    "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $serverPassword, "--state", "`"$(Join-Path $out 'state')`"")
 Start-Sleep -Seconds 2
 if ($server.HasExited) { Get-Content (Join-Path $out "server.log") | Write-Host; throw "license server exited" }
 

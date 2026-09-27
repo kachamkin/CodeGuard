@@ -33,9 +33,9 @@ internal static class SelfTest
         var c = leases.Acquire("AA", "PC3", t0);
         Check("третье — отказ по лимиту", !c.Granted && c.Reason.Contains("лимит"));
 
-        // Тот же клиент не занимает второй слот
+        // Тот же ИдентификаторКлиента НЕ объединяет аренды: каждый Acquire — отдельный слот (иначе обход лимита)
         var a2 = leases.Acquire("AA", "PC1", t0);
-        Check("повтор того же клиента продлевает, не занимая слот", a2.Granted && leases.ActiveCount("AA") == 2);
+        Check("повтор того же ИдентификатораКлиента не даёт лишний слот сверх лимита", !a2.Granted && a2.Reason.Contains("лимит"));
 
         // Освобождение открывает слот
         Check("Release снимает аренду", leases.Release(a.LeaseId!, "AA"));
@@ -80,6 +80,8 @@ internal static class SelfTest
         Check("обычное имя продукта допустимо", ProductCatalog.IsValidName("Secret-1.v2"));
 
         SignedLicenseChecks(Check);
+        VersionAndExpiryChecks(Check);
+        ClockChecks(Check);
         SingleInstanceChecks(Check);
 
         Console.WriteLine(failures == 0 ? "\nSelfTest OK" : $"\n{failures} проверок провалено");
@@ -147,7 +149,7 @@ internal static class SelfTest
             }
 
             Write(serverKeyId, 5, vendor);
-            var catalog = new LicenseCatalog(path, vendor, serverKeyId);
+            var catalog = new LicenseCatalog(path, vendor, serverKeyId, ServerState.InMemory());
             check("подписанный файл принят", catalog.ActivationError == null && catalog.Find("cc")?.MaxConnections == 5);
 
             // Правка после подписи (поднять лимит) — подпись не сходится
@@ -171,5 +173,71 @@ internal static class SelfTest
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    /// <summary>Версия файла лицензий (защита от отката) и срок действия самого файла (fileExpires).</summary>
+    private static void VersionAndExpiryChecks(Action<string, bool> check)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "CodeGuard.SelfTest.V." + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            using var vendor = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+            const string serverKeyId = "AB01";
+            var path = Path.Combine(dir, "licenses.json");
+            var sigPath = LicenseCatalog.SignaturePathFor(path);
+
+            void Write(long version, string? fileExpires, int maxConnections)
+            {
+                var expires = fileExpires == null ? string.Empty : "\"fileExpires\": \"" + fileExpires + "\", ";
+                var json = "{ \"serverKeyId\": \"" + serverKeyId + "\", \"version\": " + version + ", " + expires +
+                           "\"licenses\": [ { \"keyId\": \"CC\", \"maxConnections\": " + maxConnections + " } ] }";
+                var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                File.WriteAllBytes(path, bytes);
+                File.WriteAllText(sigPath, Convert.ToBase64String(vendor.SignData(bytes, System.Security.Cryptography.HashAlgorithmName.SHA256)));
+            }
+
+            var state = ServerState.InMemory();
+
+            Write(3, null, 5);
+            var catalog = new LicenseCatalog(path, vendor, serverKeyId, state);
+            check("версия 3 принята", catalog.ActivationError == null && state.HighestVersion == 3);
+
+            Write(2, null, 500); // подписанный, но старее — откат
+            check("откат к версии 2 отвергнут", catalog.Reload()?.Contains("откат") == true);
+
+            Write(3, null, 9); // та же версия — можно (переиздание тех же условий)
+            check("та же версия 3 принимается", catalog.Reload() == null && catalog.Find("CC")?.MaxConnections == 9);
+
+            Write(4, null, 1); // новее — принимается, планка поднимается
+            check("версия 4 принята, планка поднята", catalog.Reload() == null && state.HighestVersion == 4);
+            Write(3, null, 500);
+            check("после версии 4 версия 3 уже откат", catalog.Reload()?.Contains("откат") == true);
+
+            var yesterday = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1).ToString("yyyy-MM-dd");
+            var nextYear = DateOnly.FromDateTime(DateTime.UtcNow).AddYears(1).ToString("yyyy-MM-dd");
+            Write(5, nextYear, 2);
+            check("файл со сроком в будущем принят", catalog.Reload() == null);
+            Write(6, yesterday, 2);
+            check("просроченный файл лицензий отвергнут", catalog.Reload()?.Contains("срок действия файла") == true);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>Защита от перевода часов назад: ObserveTime.</summary>
+    private static void ClockChecks(Action<string, bool> check)
+    {
+        var state = ServerState.InMemory();
+        var skew = TimeSpan.FromHours(1);
+        var t0 = DateTimeOffset.UtcNow;
+
+        check("время идёт вперёд — ок", state.ObserveTime(t0, skew, out _) && state.ObserveTime(t0 + TimeSpan.FromMinutes(10), skew, out _));
+        check("небольшая правка в пределах допуска — ок", state.ObserveTime(t0 + TimeSpan.FromMinutes(10) - TimeSpan.FromMinutes(30), skew, out _) && state.ClockError == null);
+        check("перевод назад на сутки — отказ", !state.ObserveTime(t0 - TimeSpan.FromDays(1), skew, out var err) && err!.Contains("назад"));
+        check("ClockError выставлен", state.ClockError != null);
+        check("возврат времени вперёд снимает отказ", state.ObserveTime(t0 + TimeSpan.FromMinutes(11), skew, out _) && state.ClockError == null);
     }
 }

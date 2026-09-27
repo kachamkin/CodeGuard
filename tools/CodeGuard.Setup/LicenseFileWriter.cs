@@ -20,6 +20,7 @@ internal sealed class LicenseEntry
 internal sealed class LicenseFileModel
 {
     [JsonPropertyName("serverKeyId")] public string? ServerKeyId { get; set; }
+    [JsonPropertyName("version")] public long Version { get; set; }
     [JsonPropertyName("licenses")] public List<LicenseEntry> Licenses { get; set; } = new();
 }
 
@@ -54,6 +55,7 @@ internal static class LicenseFileWriter
         var model = new LicenseFileModel
         {
             ServerKeyId = serverKeyId,
+            Version = 1,
             Licenses =
             {
                 new LicenseEntry
