@@ -102,7 +102,8 @@ internal static class LicenseFileWriter
             "Передайте производителю KeyId сервера и server.cer (для сверки: CodeGuard.Pack keyid --cert server.cer)." + nl + nl +
             "Производитель подписывает СВОЙ эталонный файл лицензий для этого сервера (черновик licenses.json отсюда —" + nl +
             "только подсказка: его могли изменить до отправки), проверяя показанные условия:" + nl + nl +
-            "  CodeGuard.Pack sign-licenses --in <эталонный licenses.json> --key vendor.key --server-keyid " + serverKeyId + nl + nl +
+            "  CodeGuard.Pack sign-licenses --in <эталонный licenses.json> --key-thumbprint <отпечаток ключа производителя> --server-keyid " + serverKeyId + nl +
+            "  (или --key vendor.key / vendor.pfx --password <пароль>; проверка — verify-licenses --pub vendor.pub)" + nl + nl +
             "и возвращает licenses.json + licenses.sig — положите их сюда:" + nl +
             "  " + Path.GetDirectoryName(licensesPath) + nl +
             "Служба подхватит их на ходу (за 2 с)." + nl;

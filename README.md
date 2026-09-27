@@ -125,9 +125,11 @@ dotnet run --project tools\CodeGuard.Obfuscator -- epf --in Src.epf --out Obf.ep
 ### 2.1. Ключи и сертификаты
 
 ```powershell
-# Ключ производителя (один раз, у себя): им подписываются файлы лицензий серверов
-dotnet run --project tools\CodeGuard.Pack -- newvendorkey --out keys\vendor --password "пароль"
-#   keys\vendor.key — закрытый, хранить у себя; keys\vendor.pub — встраивается в сервер при сборке
+# Ключ производителя (один раз, у себя): им подписываются файлы лицензий серверов.
+# PFX — резервная копия; для работы импортируется в CurrentUser\My неэкспортируемым, подпись по отпечатку
+dotnet run --project tools\CodeGuard.Pack -- newvendorkey --out keys\vendor --format pfx --password "пароль"
+#   keys\vendor.pfx — в сейф; keys\vendor.pub — встраивается в сервер при сборке
+#   (или --format pem: закрытый ключ файлом keys\vendor.key; подробно — README сервера, «Ключ производителя»)
 
 # Сертификат лицензиата (на каждого клиента): печатает KeyId для licenses.json
 dotnet run --project tools\CodeGuard.Pack -- newcert --out certs\ivanov --usage client --subject "CN=Иванов И.И." --password "пароль"
@@ -220,7 +222,8 @@ Release-сборка подписывается автоматически те�
 черновик; `sign-licenses` показывает все условия и подписывает после «да»:
 
 ```powershell
-CodeGuard.Pack sign-licenses --in licenses\romashka.json --key keys\vendor.key --server-keyid <KeyId из activation.txt>
+CodeGuard.Pack sign-licenses --in licenses\romashka.json --key-thumbprint <отпечаток ключа производителя> --server-keyid <KeyId из activation.txt>
+CodeGuard.Pack verify-licenses --in licenses\romashka.json --pub keys\vendor.pub --server-keyid <KeyId>   # проверка перед отправкой
 ```
 
 `licenses.json` + `licenses.sig` кладутся в каталог сервера — служба подхватывает их на ходу. Подробно —

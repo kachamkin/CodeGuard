@@ -35,15 +35,26 @@
 
 ## Ключ производителя
 
-Один раз, у себя (не на сервере лицензий):
+Пара ECDSA P-256, создаётся один раз, у себя (не на сервере лицензий). Открытая часть `vendor.pub` (PEM,
+SubjectPublicKeyInfo) встраивается в сервер при сборке — свойство `VendorPublicKeyFile`, по умолчанию
+`keys\vendor.pub`; сертификат и центр сертификации не нужны. Закрытая часть — в одном из двух видов:
+
+**В хранилище Windows (рекомендуется).** Ключ в `CurrentUser\My` без права экспорта — файла с закрытым ключом
+на диске нет; подпись по отпечатку. PFX остаётся резервной копией (под паролем, вне рабочей машины):
 
 ```powershell
-CodeGuard.Pack newvendorkey --out keys\vendor --password <пароль>
-#   keys\vendor.key — закрытый ключ: хранить у себя, в поставку не включать
-#   keys\vendor.pub — открытый: встраивается в сервер при сборке (свойство VendorPublicKeyFile, по умолчанию keys\vendor.pub)
+CodeGuard.Pack newvendorkey --out keys\vendor --format pfx --password <пароль>
+#   keys\vendor.pfx — сертификат «CN=CodeGuard Vendor Key» с ключом: резервная копия, убрать в сейф
+#   keys\vendor.pub — открытый ключ; печатается отпечаток сертификата
+Import-PfxCertificate -FilePath keys\vendor.pfx -CertStoreLocation Cert:\CurrentUser\My -Password (Read-Host -AsSecureString)
+#   импорт без -Exportable: ключ из хранилища не выгружается (можно и на токен/смарт-карту)
 ```
 
-Смена ключа производителя требует пересборки сервера и переподписи всех выданных файлов лицензий.
+**Файлом PEM.** `newvendorkey --out keys\vendor --password <пароль>` → `vendor.key` (PKCS#8, под паролем) +
+`vendor.pub`. Проще, но закрытый ключ лежит файлом.
+
+Без резервной копии ключа не обойтись: `vendor.pub` встроен во все серверы, и потеря ключа производителя
+означает пересборку и переустановку серверов с новым ключом и переподпись всех файлов лицензий.
 
 ## Подготовка и активация
 
@@ -60,7 +71,7 @@ CodeGuard.Pack pack --in Other.epf --out products\Other.cgp --server-cert server
 
 ### Активация (подпись лицензий)
 
-Подпись — **отдельный шаг у производителя**, не часть установки: закрытый ключ `vendor.key` никогда не попадает
+Подпись — **отдельный шаг у производителя**, не часть установки: закрытый ключ производителя никогда не попадает
 на сервер лицензий (иначе его администратор мог бы подписать себе любые условия).
 
 1. **От заказчика берётся только KeyId сервера** (из `activation.txt`) и `server.cer`. Сверить их:
@@ -72,9 +83,13 @@ CodeGuard.Pack pack --in Other.epf --out products\Other.cgp --server-cert server
    лимит, продукты) и подписывает только после ответа «да». Для скриптов — `--yes 1`.
 
 ```powershell
-CodeGuard.Pack sign-licenses --in licenses\romashka.json --key keys\vendor.key --password <пароль> `
-    --server-keyid <KeyId из activation.txt>
-#   вписывает serverKeyId, показывает условия, после «да» пишет licenses.sig рядом;
+# ключ в хранилище (по отпечатку сертификата ключа производителя)
+CodeGuard.Pack sign-licenses --in licenses\romashka.json --key-thumbprint <отпечаток> --server-keyid <KeyId из activation.txt>
+# или файлом: --key keys\vendor.key|keys\vendor.pfx --password <пароль>
+#   вписывает serverKeyId, показывает условия, после «да» пишет licenses.sig рядом
+
+# проверка перед отправкой — так же, как проверит сервер
+CodeGuard.Pack verify-licenses --in licenses\romashka.json --pub keys\vendor.pub --server-keyid <KeyId>
 #   отдать заказчику licenses.json + licenses.sig — положить в каталог сервера, служба подхватит на ходу
 ```
 

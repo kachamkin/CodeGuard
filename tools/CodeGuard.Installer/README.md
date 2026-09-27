@@ -93,7 +93,9 @@ C:\Program Files\Andrey Kachamkin\CodeGuard License Server\
    (черновик могли изменить до отправки); `sign-licenses` показывает все условия и подписывает после «да»:
 
 ```powershell
-CodeGuard.Pack sign-licenses --in licenses\romashka.json --key vendor.key --server-keyid <KeyId из activation.txt>
+CodeGuard.Pack sign-licenses --in licenses\romashka.json --key-thumbprint <отпечаток> --server-keyid <KeyId из activation.txt>
+#   ключ производителя из хранилища Windows; или файлом: --key vendor.key|vendor.pfx --password <пароль>
+CodeGuard.Pack verify-licenses --in licenses\romashka.json --pub vendor.pub --server-keyid <KeyId>   # проверка
 ```
 
 3. `licenses.json` + `licenses.sig` кладутся в каталог сервера — служба подхватывает пару на ходу (за 2 с).
