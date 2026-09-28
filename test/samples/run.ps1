@@ -362,6 +362,17 @@ $clientScenario = @'
 		Отметить(Лог, CodeGuardКлиент.ЛицензияДействует(), "lease active after product obtained");
 		Отметить(Лог, Имя <> Неопределено И CGТестСервер.Контрольная(Имя, 2) = 30, "product works on server in safe mode");
 
+		// Ошибка подключения (данные — не обработка): исключение, а данные во временном хранилище не остаются
+		АдресМусора = ПоместитьВоВременноеХранилище(ПолучитьДвоичныеДанныеИзСтроки("не обработка"), Новый УникальныйИдентификатор);
+		Ошибка = Ложь;
+		Попытка
+			CodeGuardВызовСервера.ПодключитьПродукт(АдресМусора);
+		Исключение
+			Ошибка = Истина;
+		КонецПопытки;
+		Отметить(Лог, Ошибка, "invalid product data: attach raises an error");
+		Отметить(Лог, ПолучитьИзВременногоХранилища(АдресМусора) = Неопределено, "invalid product data: removed from temp storage");
+
 		CodeGuardКлиент.ПродлитьЛицензию();
 		Отметить(Лог, CodeGuardКлиент.ЛицензияДействует(), "renew keeps lease");
 
@@ -515,7 +526,7 @@ try {
 
     Write-Host "Variant 'client': base created by samples\1c\deploy.ps1, component on the client, first-run activation form..."
     $ib = New-VariantBase "client" @((& $testClientModule $clientScenario), $testServerModule) (Get-AppHook "") @() "" -Deploy
-    Invoke-Scenario "client" $ib 19 $true
+    Invoke-Scenario "client" $ib 21 $true
     # Конфигурацию с чужими объектами (здесь — тестовые модули) скрипт развёртывания не меняет
     $refused = $false
     try { & (Join-Path $samples "deploy.ps1") -Connection "File=`"$ib`";" -Platform $Platform -Component (Join-Path $dist "CodeGuard.zip") | Out-Null }
