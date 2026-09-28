@@ -138,37 +138,8 @@ static std::wstring encodeBase64(const std::vector<unsigned char>& data)
     return out;
 }
 
-static std::wstring fileNameOf(const std::wstring& path)
-{
-    size_t pos = path.find_last_of(L"\\/");
-    return pos == std::wstring::npos ? path : path.substr(pos + 1);
-}
-
-// Удаляет извлечённый файл и его каталог %TEMP%\CodeGuard\<id>
-static void removeExtracted(const std::wstring& path)
-{
-    if (path.empty() || path[0] == L'<') return;
-    DeleteFileW(path.c_str());
-    size_t pos = path.find_last_of(L"\\/");
-    if (pos != std::wstring::npos) RemoveDirectoryW(path.substr(0, pos).c_str());
-}
-
-// Свойства по индексу (см. s_props в CodeGuardAddIn.cs)
-enum { PROP_VERSION = 0, PROP_LAST_ERROR = 1, PROP_CANCELLED = 2, PROP_FILE_NAME = 3,
-       PROP_LICENSE_EXPIRES = 4, PROP_MAX_CONNECTIONS = 5, PROP_LICENSED_TO = 6,
-       PROP_LICENSE_SERVER = 7, PROP_CLIENT_ID = 8, PROP_LEASE_ACTIVE = 9, PROP_PRODUCT = 10, PROP_THUMBPRINT = 11,
-       PROP_LEASE_ID = 12, PROP_RELEASE_ON_DESTROY = 13 };
-
-static bool setPropString(IComponentBase* obj, long index, const std::wstring& value)
-{
-    tVariant v; setString(v, value);
-    bool ok = obj->SetPropVal(index, &v);
-    freeVariant(v);
-    return ok;
-}
-
-// Число подкаталогов %TEMP%\CodeGuard (каждый Извлечь создаёт свой)
-static int countExtractDirs()
+// Число файлов и каталогов в %TEMP%\CodeGuard: компонента туда ничего не пишет (там могли остаться копии версий 1.x)
+static int countTempEntries()
 {
     wchar_t temp[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);
@@ -180,11 +151,28 @@ static int countExtractDirs()
     int count = 0;
     do
     {
-        if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wcscmp(data.cFileName, L".") != 0 && wcscmp(data.cFileName, L"..") != 0)
+        if (wcscmp(data.cFileName, L".") != 0 && wcscmp(data.cFileName, L"..") != 0)
             count++;
     } while (FindNextFileW(find, &data));
     FindClose(find);
     return count;
+}
+
+// Свойства по индексу (см. s_props в CodeGuardAddIn.cs)
+enum { PROP_VERSION = 0, PROP_LAST_ERROR = 1, PROP_CANCELLED = 2, PROP_FILE_NAME = 3,
+       PROP_LICENSE_EXPIRES = 4, PROP_MAX_CONNECTIONS = 5, PROP_LICENSED_TO = 6,
+       PROP_LICENSE_SERVER = 7, PROP_CLIENT_ID = 8, PROP_LEASE_ACTIVE = 9, PROP_PRODUCT = 10, PROP_THUMBPRINT = 11,
+       PROP_LEASE_ID = 12, PROP_RELEASE_ON_DESTROY = 13 };
+
+// Методы по индексу (см. s_methods)
+enum { METHOD_EXTRACT_DATA = 0, METHOD_RENEW = 1, METHOD_RELEASE = 2, METHOD_ATTACH = 3 };
+
+static bool setPropString(IComponentBase* obj, long index, const std::wstring& value)
+{
+    tVariant v; setString(v, value);
+    bool ok = obj->SetPropVal(index, &v);
+    freeVariant(v);
+    return ok;
 }
 
 static bool setPropBool(IComponentBase* obj, long index, bool value)
@@ -211,24 +199,36 @@ static bool propBool(IComponentBase* obj, long index)
     return result;
 }
 
-// Вызов Извлечь(СертификатСервера, Ключ, Пароль); возвращает путь (пустой при ошибке)
-static std::wstring extract(IComponentBase* obj, tVariant& serverCert, tVariant& key, const std::wstring& password, bool* callOk = nullptr)
+// Результат ИзвлечьДанные: ДвоичныеДанные или Неопределено (ошибка — в ПоследняяОшибка)
+struct Extracted
 {
+    bool callOk = false;
+    bool undefined = false;
+    std::vector<unsigned char> data;
+    bool succeeded() const { return callOk && !undefined; }
+    bool failedQuietly() const { return callOk && undefined; } // Неопределено без исключения платформы
+};
+
+// Вызов ИзвлечьДанные(СертификатСервера, Ключ, Пароль)
+static Extracted extract(IComponentBase* obj, tVariant& serverCert, tVariant& key, const std::wstring& password)
+{
+    Extracted result;
     tVariant ret; tVarInit(&ret);
     tVariant params[3];
     params[0] = serverCert;
     params[1] = key;
     setString(params[2], password);
-    bool ok = obj->CallAsFunc(0, &ret, params, 3);
-    if (callOk) *callOk = ok;
-    std::wstring path = ok ? getString(ret) : L"<CallAsFunc failed>";
+    result.callOk = obj->CallAsFunc(METHOD_EXTRACT_DATA, &ret, params, 3);
+    result.undefined = ret.vt == VTYPE_EMPTY;
+    if (ret.vt == VTYPE_BLOB && ret.pstrVal)
+        result.data.assign((unsigned char*)ret.pstrVal, (unsigned char*)ret.pstrVal + ret.strLen);
     freeVariant(ret);
     freeVariant(params[2]);
-    return path;
+    return result;
 }
 
 // Режим проверки диалога пароля (запускается из test\prompt.ps1, который вводит пароль за пользователя):
-// Извлечь без пароля дважды — первый раз ожидается успех (после одной неверной попытки), второй — отмена.
+// ИзвлечьДанные без пароля дважды — первый раз ожидается успех (после одной неверной попытки), второй — отмена.
 static int promptMode(const std::wstring& dllPath, const std::wstring& server, const std::wstring& serverCerPath,
     const std::wstring& product, const std::wstring& pfxPath, const std::wstring& originalPath)
 {
@@ -255,17 +255,16 @@ static int promptMode(const std::wstring& dllPath, const std::wstring& server, c
 
     printf("Prompt 1: wrong password, then correct one\n");
     fflush(stdout);
-    std::wstring path = extract(obj, serverArg, pfxArg, L"");
-    printf("  path = %s\n  LastError = %s\n", narrow(path.c_str()).c_str(), narrow(propString(obj, PROP_LAST_ERROR).c_str()).c_str());
-    CHECK(!path.empty() && path[0] != L'<' && readFile(path) == original, "prompt: extracted content equals original");
+    Extracted result = extract(obj, serverArg, pfxArg, L"");
+    printf("  LastError = %s\n", narrow(propString(obj, PROP_LAST_ERROR).c_str()).c_str());
+    CHECK(result.succeeded() && result.data == original, "prompt: extracted content equals original");
     CHECK(!propBool(obj, PROP_CANCELLED), "prompt: Cancelled == false");
-    removeExtracted(path);
 
     printf("Prompt 2: cancel\n");
     fflush(stdout);
-    path = extract(obj, serverArg, pfxArg, L"");
-    printf("  path = \"%s\"\n  LastError = %s\n", narrow(path.c_str()).c_str(), narrow(propString(obj, PROP_LAST_ERROR).c_str()).c_str());
-    CHECK(path.empty(), "cancel: returns \"\"");
+    result = extract(obj, serverArg, pfxArg, L"");
+    printf("  LastError = %s\n", narrow(propString(obj, PROP_LAST_ERROR).c_str()).c_str());
+    CHECK(result.failedQuietly(), "cancel: returns Undefined");
     CHECK(propBool(obj, PROP_CANCELLED), "cancel: Cancelled == true");
     CHECK(!propString(obj, PROP_LAST_ERROR).empty(), "cancel: LastError set");
 
@@ -307,6 +306,7 @@ int main(int argc, char** argv)
     std::vector<unsigned char> pfxBytes = readFile(pfxPath);
     std::vector<unsigned char> serverCerBytes = readFile(serverCerPath);
     CHECK(!original.empty() && !pfxBytes.empty() && !serverCerBytes.empty(), "test inputs readable");
+    int tempEntriesBefore = countTempEntries();
 
     printf("Loading %s\n", argv[1]);
     HMODULE module = LoadLibraryW(dllPath.c_str());
@@ -345,12 +345,13 @@ int main(int argc, char** argv)
     // --- метаданные
     printf("Metadata\n");
     CHECK(obj->GetNProps() == 14, "GetNProps == 14");
-    CHECK(obj->GetNMethods() == 5, "GetNMethods == 5");
-    CHECK(obj->FindMethod(L"Extract") == 0 && obj->FindMethod(L"Извлечь") == 0 && obj->FindMethod(L"извлечь") == 0, "FindMethod Extract / Извлечь (case-insensitive)");
-    CHECK(obj->FindMethod(L"RenewLease") == 1 && obj->FindMethod(L"ПродлитьЛицензию") == 1, "FindMethod RenewLease / ПродлитьЛицензию");
-    CHECK(obj->FindMethod(L"ReleaseLease") == 2 && obj->FindMethod(L"ОсвободитьЛицензию") == 2, "FindMethod ReleaseLease / ОсвободитьЛицензию");
-    CHECK(obj->FindMethod(L"AttachLease") == 3 && obj->FindMethod(L"ПодхватитьАренду") == 3, "FindMethod AttachLease / ПодхватитьАренду");
-    CHECK(obj->FindMethod(L"ExtractData") == 4 && obj->FindMethod(L"ИзвлечьДанные") == 4, "FindMethod ExtractData / ИзвлечьДанные");
+    CHECK(obj->GetNMethods() == 4, "GetNMethods == 4");
+    CHECK(obj->FindMethod(L"ExtractData") == METHOD_EXTRACT_DATA && obj->FindMethod(L"ИзвлечьДанные") == METHOD_EXTRACT_DATA &&
+          obj->FindMethod(L"извлечьданные") == METHOD_EXTRACT_DATA, "FindMethod ExtractData / ИзвлечьДанные (case-insensitive)");
+    CHECK(obj->FindMethod(L"Extract") == -1 && obj->FindMethod(L"Извлечь") == -1, "no file-writing Extract / Извлечь (removed in 2.0)");
+    CHECK(obj->FindMethod(L"RenewLease") == METHOD_RENEW && obj->FindMethod(L"ПродлитьЛицензию") == METHOD_RENEW, "FindMethod RenewLease / ПродлитьЛицензию");
+    CHECK(obj->FindMethod(L"ReleaseLease") == METHOD_RELEASE && obj->FindMethod(L"ОсвободитьЛицензию") == METHOD_RELEASE, "FindMethod ReleaseLease / ОсвободитьЛицензию");
+    CHECK(obj->FindMethod(L"AttachLease") == METHOD_ATTACH && obj->FindMethod(L"ПодхватитьАренду") == METHOD_ATTACH, "FindMethod AttachLease / ПодхватитьАренду");
     CHECK(obj->FindMethod(L"Nope") == -1, "FindMethod unknown == -1");
     CHECK(obj->FindProp(L"Version") == PROP_VERSION && obj->FindProp(L"Версия") == PROP_VERSION, "FindProp Version / Версия");
     CHECK(obj->FindProp(L"LastError") == PROP_LAST_ERROR && obj->FindProp(L"ПоследняяОшибка") == PROP_LAST_ERROR, "FindProp LastError / ПоследняяОшибка");
@@ -378,7 +379,7 @@ int main(int argc, char** argv)
         printf("  prop %ld: %s / %s, readable=%d, writable=%d\n", i, narrow(en).c_str(), narrow(ru).c_str(), (int)obj->IsPropReadable(i), (int)obj->IsPropWritable(i));
         free((void*)en); free((void*)ru);
     }
-    CHECK(obj->GetNParams(0) == 3 && obj->HasRetVal(0), "Extract: 3 params, has return value");
+    CHECK(obj->GetNParams(METHOD_EXTRACT_DATA) == 3 && obj->HasRetVal(METHOD_EXTRACT_DATA), "ExtractData: 3 params, has return value");
     CHECK(!obj->IsPropWritable(0) && !obj->IsPropWritable(1) && !obj->IsPropWritable(2) && !obj->IsPropWritable(3) &&
           !obj->IsPropWritable(4) && !obj->IsPropWritable(5) && !obj->IsPropWritable(6) && !obj->IsPropWritable(9) &&
           !obj->IsPropWritable(PROP_LEASE_ID),
@@ -388,123 +389,120 @@ int main(int argc, char** argv)
           "LicenseServer / ClientId / Product / Thumbprint / ReleaseOnDestroy writable");
 
     tVariant def; tVarInit(&def);
-    CHECK(!obj->GetParamDefValue(0, 0, &def), "Extract/ServerCertificate is required (no default)");
+    CHECK(!obj->GetParamDefValue(METHOD_EXTRACT_DATA, 0, &def), "ExtractData/ServerCertificate is required (no default)");
     freeVariant(def);
-    CHECK(obj->GetParamDefValue(0, 1, &def) && def.vt == VTYPE_PWSTR && def.wstrLen == 0, "GetParamDefValue Extract/Key == \"\" (optional)");
+    CHECK(obj->GetParamDefValue(METHOD_EXTRACT_DATA, 1, &def) && def.vt == VTYPE_PWSTR && def.wstrLen == 0, "GetParamDefValue ExtractData/Key == \"\" (optional)");
     freeVariant(def);
-    CHECK(obj->GetParamDefValue(0, 2, &def) && def.vt == VTYPE_PWSTR && def.wstrLen == 0, "GetParamDefValue Extract/Password == \"\"");
+    CHECK(obj->GetParamDefValue(METHOD_EXTRACT_DATA, 2, &def) && def.vt == VTYPE_PWSTR && def.wstrLen == 0, "GetParamDefValue ExtractData/Password == \"\"");
     freeVariant(def);
 
     std::wstring version = propString(obj, PROP_VERSION);
     printf("  Version = %s\n", narrow(version.c_str()).c_str());
     CHECK(!version.empty(), "GetPropVal Version");
-    CHECK(propString(obj, PROP_FILE_NAME).empty(), "FileName empty before Extract");
+    CHECK(propString(obj, PROP_FILE_NAME).empty(), "FileName empty before ExtractData");
     CHECK(propString(obj, PROP_LAST_ERROR).empty() && !propBool(obj, PROP_CANCELLED), "LastError empty, Cancelled false initially");
 
     tVariant serverArg; setString(serverArg, serverCerPath);
     tVariant pfxArg;
-    bool callOk = false;
 
     // --- Без СерверЛицензий / Продукт — понятная ошибка, без обращения к сети
-    printf("Extract without LicenseServer / Product\n");
+    printf("ExtractData without LicenseServer / Product\n");
     setString(pfxArg, pfxPath);
-    std::wstring bad = extract(obj, serverArg, pfxArg, password, &callOk);
-    CHECK(callOk && bad.empty() && propString(obj, PROP_LAST_ERROR).find(L"СерверЛицензий") != std::wstring::npos, "no server: LastError names СерверЛицензий");
+    Extracted bad = extract(obj, serverArg, pfxArg, password);
+    CHECK(bad.failedQuietly() && propString(obj, PROP_LAST_ERROR).find(L"СерверЛицензий") != std::wstring::npos, "no server: Undefined, LastError names СерверЛицензий");
     CHECK(setPropString(obj, PROP_LICENSE_SERVER, server) && propString(obj, PROP_LICENSE_SERVER) == server, "set LicenseServer");
-    bad = extract(obj, serverArg, pfxArg, password, &callOk);
-    CHECK(callOk && bad.empty() && propString(obj, PROP_LAST_ERROR).find(L"Продукт") != std::wstring::npos, "no product: LastError names Продукт");
+    bad = extract(obj, serverArg, pfxArg, password);
+    CHECK(bad.failedQuietly() && propString(obj, PROP_LAST_ERROR).find(L"Продукт") != std::wstring::npos, "no product: Undefined, LastError names Продукт");
     CHECK(setPropString(obj, PROP_PRODUCT, product) && propString(obj, PROP_PRODUCT) == product, "set Product");
     freeVariant(pfxArg);
 
     // --- Сервер: путь к .cer; ключ: путь к PFX
-    printf("Extract(server.cer path, pfx path, password)\n");
+    printf("ExtractData(server.cer path, pfx path, password)\n");
     setString(pfxArg, pfxPath);
-    std::wstring path1 = extract(obj, serverArg, pfxArg, password);
+    Extracted r1 = extract(obj, serverArg, pfxArg, password);
     freeVariant(pfxArg);
-    printf("  path = %s\n  LastError = %s\n", narrow(path1.c_str()).c_str(), narrow(propString(obj, PROP_LAST_ERROR).c_str()).c_str());
-    CHECK(!path1.empty() && path1[0] != L'<', "returns non-empty path");
-    CHECK(fileNameOf(path1) == expectedName, "received file keeps the packed name");
-    CHECK(readFile(path1) == original, "received content equals original (binary exact)");
+    printf("  LastError = %s\n", narrow(propString(obj, PROP_LAST_ERROR).c_str()).c_str());
+    CHECK(r1.succeeded(), "returns binary data");
+    CHECK(r1.data == original, "received content equals original (binary exact)");
     CHECK(propString(obj, PROP_FILE_NAME) == expectedName, "FileName == packed name");
     CHECK(propBool(obj, PROP_LEASE_ACTIVE), "LeaseActive == true");
-    CHECK(!propString(obj, PROP_LEASE_ID).empty(), "LeaseId set after Extract");
+    CHECK(!propString(obj, PROP_LEASE_ID).empty(), "LeaseId set after ExtractData");
     std::wstring thumbprint = propString(obj, PROP_THUMBPRINT);
     printf("  Thumbprint = %s\n", narrow(thumbprint.c_str()).c_str());
     CHECK(thumbprint.size() == 40, "Thumbprint of the installed client certificate");
     CHECK(propString(obj, PROP_LAST_ERROR).empty() && !propBool(obj, PROP_CANCELLED), "LastError empty, Cancelled false after success");
 
     // --- Сервер: ДвоичныеДанные; ключ: ДвоичныеДанные
-    printf("Extract(server.cer blob, pfx blob, password)\n");
+    printf("ExtractData(server.cer blob, pfx blob, password)\n");
     tVariant serverBlob; setBlob(serverBlob, serverCerBytes);
     setBlob(pfxArg, pfxBytes);
-    std::wstring path2 = extract(obj, serverBlob, pfxArg, password);
+    Extracted r2 = extract(obj, serverBlob, pfxArg, password);
     freeVariant(pfxArg);
     freeVariant(serverBlob);
-    CHECK(!path2.empty() && path2[0] != L'<' && readFile(path2) == original, "blob: received content equals original");
-    CHECK(path2 != path1, "each call writes to its own temp directory");
+    CHECK(r2.succeeded() && r2.data == original, "blob: received content equals original");
 
     // --- Ключ: Base64
-    printf("Extract(server.cer path, pfx base64, password)\n");
+    printf("ExtractData(server.cer path, pfx base64, password)\n");
     setString(pfxArg, encodeBase64(pfxBytes));
-    std::wstring path3 = extract(obj, serverArg, pfxArg, password);
+    Extracted r3 = extract(obj, serverArg, pfxArg, password);
     freeVariant(pfxArg);
-    CHECK(!path3.empty() && path3[0] != L'<' && readFile(path3) == original, "base64: received content equals original");
+    CHECK(r3.succeeded() && r3.data == original, "base64: received content equals original");
 
     // --- Ключ не передан: берётся ОтпечатокСертификата (сертификат установлен первым вызовом)
-    printf("Extract(server.cer path) by thumbprint\n");
+    printf("ExtractData(server.cer path) by thumbprint\n");
     setString(pfxArg, L"");
-    std::wstring path4 = extract(obj, serverArg, pfxArg, L"");
+    Extracted r4 = extract(obj, serverArg, pfxArg, L"");
     freeVariant(pfxArg);
     printf("  LastError = %s\n", narrow(propString(obj, PROP_LAST_ERROR).c_str()).c_str());
-    CHECK(!path4.empty() && path4[0] != L'<' && readFile(path4) == original, "thumbprint: received content equals original");
+    CHECK(r4.succeeded() && r4.data == original, "thumbprint: received content equals original");
 
     // --- Неверный пароль
-    printf("Extract(pfx path, wrong password)\n");
+    printf("ExtractData(pfx path, wrong password)\n");
     setString(pfxArg, pfxPath);
-    bad = extract(obj, serverArg, pfxArg, L"definitely-wrong", &callOk);
+    bad = extract(obj, serverArg, pfxArg, L"definitely-wrong");
     freeVariant(pfxArg);
     std::wstring lastError = propString(obj, PROP_LAST_ERROR);
     printf("  LastError = %s\n", narrow(lastError.c_str()).c_str());
-    CHECK(callOk && bad.empty(), "wrong password: returns \"\" without platform error");
+    CHECK(bad.failedQuietly(), "wrong password: returns Undefined without platform error");
     CHECK(!lastError.empty(), "wrong password: LastError set");
     CHECK(!propBool(obj, PROP_CANCELLED), "wrong password: Cancelled == false");
 
     // --- Клиент без лицензии (правильный пароль, но KeyId нет в licenses.json)
-    printf("Extract(stranger pfx, its password)\n");
+    printf("ExtractData(stranger pfx, its password)\n");
     setString(pfxArg, strangerPath);
-    bad = extract(obj, serverArg, pfxArg, strangerPassword, &callOk);
+    bad = extract(obj, serverArg, pfxArg, strangerPassword);
     freeVariant(pfxArg);
     lastError = propString(obj, PROP_LAST_ERROR);
     printf("  LastError = %s\n", narrow(lastError.c_str()).c_str());
-    CHECK(callOk && bad.empty(), "stranger: returns \"\"");
+    CHECK(bad.failedQuietly(), "stranger: returns Undefined");
     CHECK(lastError.find(L"Нет лицензии") != std::wstring::npos, "stranger: server denies (no license)");
     CHECK(!propBool(obj, PROP_LEASE_ACTIVE), "stranger: LeaseActive == false");
 
     // --- Чужой сертификат сервера: пиннинг не пускает
-    printf("Extract(wrong server certificate)\n");
+    printf("ExtractData(wrong server certificate)\n");
     std::wstring userCerPath = pfxPath.substr(0, pfxPath.size() - 4) + L".cer";
     tVariant wrongServer; setString(wrongServer, userCerPath);
     setString(pfxArg, pfxPath);
-    bad = extract(obj, wrongServer, pfxArg, password, &callOk);
+    bad = extract(obj, wrongServer, pfxArg, password);
     freeVariant(pfxArg);
     freeVariant(wrongServer);
     lastError = propString(obj, PROP_LAST_ERROR);
     printf("  LastError = %s\n", narrow(lastError.c_str()).c_str());
-    CHECK(callOk && bad.empty() && lastError.find(L"TLS") != std::wstring::npos, "wrong server certificate: TLS rejected");
+    CHECK(bad.failedQuietly() && lastError.find(L"TLS") != std::wstring::npos, "wrong server certificate: TLS rejected");
 
     // --- Не файл, не Base64 и не отпечаток
-    printf("Extract(garbage)\n");
+    printf("ExtractData(garbage)\n");
     setString(pfxArg, L"C:\\no\\such\\file.pfx");
-    bad = extract(obj, serverArg, pfxArg, password, &callOk);
+    bad = extract(obj, serverArg, pfxArg, password);
     freeVariant(pfxArg);
     printf("  LastError = %s\n", narrow(propString(obj, PROP_LAST_ERROR).c_str()).c_str());
-    CHECK(callOk && bad.empty() && !propString(obj, PROP_LAST_ERROR).empty(), "garbage: returns \"\" with LastError");
+    CHECK(bad.failedQuietly() && !propString(obj, PROP_LAST_ERROR).empty(), "garbage: returns Undefined with LastError");
 
     // --- Успех после ошибки сбрасывает LastError
     setString(pfxArg, pfxPath);
-    std::wstring path5 = extract(obj, serverArg, pfxArg, password);
+    Extracted r5 = extract(obj, serverArg, pfxArg, password);
     freeVariant(pfxArg);
-    CHECK(!path5.empty() && path5[0] != L'<' && propString(obj, PROP_LAST_ERROR).empty(), "success after failure clears LastError");
+    CHECK(r5.succeeded() && propString(obj, PROP_LAST_ERROR).empty(), "success after failure clears LastError");
 
     // --- Аренда переживает объект (серверный вызов 1С): ОсвобождатьПриУничтожении = Ложь, следующий объект
     //     подхватывает её по ИдентификаторАренды, продлевает и освобождает
@@ -528,7 +526,7 @@ int main(int argc, char** argv)
     };
     auto attach = [&](IComponentBase* o, const std::wstring& id) -> bool {
         tVariant args[2]; setString(args[0], id); setString(args[1], serverCerPath);
-        bool result = callBool(o, 3, args, 2);
+        bool result = callBool(o, METHOD_ATTACH, args, 2);
         freeVariant(args[0]); freeVariant(args[1]);
         return result;
     };
@@ -536,24 +534,24 @@ int main(int argc, char** argv)
 
     IComponentBase* first = create();
     tVariant noKey; setString(noKey, L"");
-    std::wstring path6 = first ? extract(first, serverArg, noKey, L"") : L"";
+    Extracted r6;
+    if (first) r6 = extract(first, serverArg, noKey, L"");
     freeVariant(noKey);
     std::wstring leaseId = first ? propString(first, PROP_LEASE_ID) : L"";
-    CHECK(!path6.empty() && path6[0] != L'<' && !leaseId.empty(), "Extract by thumbprint gives a LeaseId");
+    CHECK(r6.succeeded() && !leaseId.empty(), "ExtractData by thumbprint gives a LeaseId");
     if (first)
     {
         CHECK(setPropBool(first, PROP_RELEASE_ON_DESTROY, false) && !propBool(first, PROP_RELEASE_ON_DESTROY), "set ReleaseOnDestroy = false");
         destroy(first);
     }
-    if (!path6.empty() && path6[0] != L'<') removeExtracted(path6);
 
     IComponentBase* second = create();
     if (second)
     {
         CHECK(attach(second, leaseId) && propBool(second, PROP_LEASE_ACTIVE) && propString(second, PROP_LEASE_ID) == leaseId,
               "AttachLease picks up the lease by id");
-        CHECK(callBool(second, 1, nullptr, 0), "lease survived destruction of its object: RenewLease == true");
-        CHECK(callBool(second, 2, nullptr, 0) && !propBool(second, PROP_LEASE_ACTIVE), "ReleaseLease through the attached object");
+        CHECK(callBool(second, METHOD_RENEW, nullptr, 0), "lease survived destruction of its object: RenewLease == true");
+        CHECK(callBool(second, METHOD_RELEASE, nullptr, 0) && !propBool(second, PROP_LEASE_ACTIVE), "ReleaseLease through the attached object");
         destroy(second);
     }
 
@@ -561,7 +559,7 @@ int main(int argc, char** argv)
     if (third)
     {
         attach(third, leaseId);
-        bool renewed = callBool(third, 1, nullptr, 0);
+        bool renewed = callBool(third, METHOD_RENEW, nullptr, 0);
         printf("  LastError = %s\n", narrow(propString(third, PROP_LAST_ERROR).c_str()).c_str());
         CHECK(!renewed && !propBool(third, PROP_LEASE_ACTIVE) && propString(third, PROP_LAST_ERROR).find(L"отказал") != std::wstring::npos,
               "released lease: RenewLease == false with the server's reason");
@@ -571,46 +569,19 @@ int main(int argc, char** argv)
         destroy(third);
     }
 
-    // --- ИзвлечьДанные: продукт как ДвоичныеДанные, без файла во временном каталоге
-    printf("ExtractData(server.cer path, pfx path, password)\n");
-    {
-        int dirsBefore = countExtractDirs();
-        tVariant r; tVarInit(&r);
-        tVariant params[3];
-        params[0] = serverArg; // не освобождается здесь — это serverArg
-        setString(params[1], pfxPath);
-        setString(params[2], password);
-        bool ok = obj->CallAsFunc(4, &r, params, 3);
-        bool same = ok && r.vt == VTYPE_BLOB && r.strLen == original.size() &&
-                    memcmp(r.pstrVal, original.data(), original.size()) == 0;
-        freeVariant(r);
-        CHECK(same, "ExtractData returns the content as binary data (exact)");
-        CHECK(countExtractDirs() == dirsBefore, "ExtractData writes nothing to %TEMP%\\CodeGuard");
-        CHECK(propString(obj, PROP_FILE_NAME) == expectedName && propBool(obj, PROP_LEASE_ACTIVE), "ExtractData: FileName and lease as with Extract");
-
-        freeVariant(params[1]);
-        setString(params[1], L"not-a-key");
-        tVarInit(&r);
-        ok = obj->CallAsFunc(4, &r, params, 3);
-        CHECK(ok && r.vt == VTYPE_EMPTY && !propString(obj, PROP_LAST_ERROR).empty(), "ExtractData error: Undefined with LastError");
-        freeVariant(r);
-        freeVariant(params[1]);
-        freeVariant(params[2]);
-    }
-
     // --- ОсвободитьЛицензию
     tVariant ret; tVarInit(&ret);
-    CHECK(obj->CallAsFunc(2, &ret, nullptr, 0) && !propBool(obj, PROP_LEASE_ACTIVE), "ReleaseLease clears LeaseActive");
+    CHECK(obj->CallAsFunc(METHOD_RELEASE, &ret, nullptr, 0) && !propBool(obj, PROP_LEASE_ACTIVE), "ReleaseLease clears LeaseActive");
     freeVariant(ret);
     freeVariant(serverArg);
 
-    for (const auto& extractedPath : { path1, path2, path3, path4, path5 })
-        removeExtracted(extractedPath);
+    // --- Ни один вызов ничего не записал во временный каталог
+    CHECK(countTempEntries() == tempEntriesBefore, "nothing written to %TEMP%\\CodeGuard");
 
     // --- Без параметров: платформе возвращается false + AddError
-    printf("Extract() without params\n");
+    printf("ExtractData() without params\n");
     int errorsBefore = connection.errors;
-    CHECK(!obj->CallAsFunc(0, &ret, nullptr, 0), "CallAsFunc with 0 params returns false");
+    CHECK(!obj->CallAsFunc(METHOD_EXTRACT_DATA, &ret, nullptr, 0), "CallAsFunc with 0 params returns false");
     CHECK(connection.errors == errorsBefore + 1, "AddError was called");
 
     // --- второй объект живёт независимо

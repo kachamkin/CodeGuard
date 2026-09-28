@@ -1,7 +1,7 @@
 ﻿# Сквозной тест конвейера build-protected.ps1: обфускация -> шифрование на сертификат сервера -> выдача сервером в 1С.
 #   1. создаются сертификаты (клиент, сервер) и обработка Secret.epf (экспортная Контрольная(), приватная Помощник());
 #   2. build-protected.ps1 кладёт обфусцированный и зашифрованный продукт в products\Secret.cgp;
-#   3. поднимается сервер лицензий; в 1С компонента получает продукт: Извлечь(server.cer, pfx, пароль);
+#   3. поднимается сервер лицензий; в 1С компонента получает продукт: ИзвлечьДанные(server.cer, pfx, пароль);
 #   4. проверяется, что полученная обработка обфусцирована (нет исходных имён/комментария) и её
 #      Контрольная(5) = 75 — поведение сохранено через всю цепочку.
 param(
@@ -122,7 +122,7 @@ function Check($name, $cond, $details = "") {
     else { Write-Host "[FAIL] $name $details" -ForegroundColor Red; $script:fail++ }
 }
 
-# Тестовая обработка: подключает компоненту, извлекает файл, проверяет поведение и копирует его наружу
+# Тестовая обработка: подключает компоненту, получает продукт как ДвоичныеДанные, проверяет поведение и пишет копию наружу
 # (обфускацию потом надёжно проверим выгрузкой Конфигуратором в PowerShell — без гаданий о кодировке)
 $pfx = Join-Path $out "user.pfx"
 $extracted = Join-Path $out "extracted.epf"
@@ -136,21 +136,20 @@ Procedure RunTests() Export
 		Guard.СерверЛицензий = "127.0.0.1:$Port";
 		Guard.Продукт = "Secret";
 
-		Path = Guard.Извлечь("$serverCer", "$pfx", "$password");
+		Data = Guard.ИзвлечьДанные("$serverCer", "$pfx", "$password");
 		Log.WriteLine("FileName from server: " + Guard.ИмяФайла);
-		If Path = "" Then
-			Log.WriteLine("[FAIL] Извлечь: " + Guard.ПоследняяОшибка);
+		If Data = Undefined Then
+			Log.WriteLine("[FAIL] ИзвлечьДанные: " + Guard.ПоследняяОшибка);
 		Else
-			Log.WriteLine("[ OK ] Извлечь -> " + Path);
+			Log.WriteLine("[ OK ] ИзвлечьДанные -> " + Data.Размер() + " bytes");
 
-			Obr = ExternalDataProcessors.Create(Path, True);
+			// Толстый клиент создаёт обработку только из файла (Подключить здесь адрес временного хранилища не
+			// принимает): пишем копию — она же нужна для внешней проверки обфускации
+			Data.Записать("$extracted");
+			Obr = ExternalDataProcessors.Create("$extracted", True);
 			Result = Obr.Контрольная(5);
 			Log.WriteLine(?(Result = 75, "[ OK ] behaviour preserved: Контрольная(5) = 75", "[FAIL] Контрольная(5) = " + Result));
 			Obr = Undefined;
-
-			FileCopy(Path, "$extracted");           // копия для внешней проверки обфускации
-			ФайлИзвлечения = New File(Path);
-			DeleteFiles(ФайлИзвлечения.Path);        // убрать временный каталог
 		EndIf;
 	Except
 		Log.WriteLine("[FAIL] EXCEPTION: " + ErrorDescription());
@@ -173,7 +172,7 @@ Run1C @("ENTERPRISE", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartu
     "/DisableUnsafeActionProtection", "/RunModeOrdinaryApplication", "/Execute", "`"$(Join-Path $out 'Test.epf')`"") 120 | Out-Null
 if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
 
-# Извлечь(сервер, pfx, пароль) устанавливает клиентский сертификат в CurrentUser\My — уберём тестовый
+# ИзвлечьДанные(сервер, pfx, пароль) устанавливает клиентский сертификат в CurrentUser\My — уберём тестовый
 # (список собираем целиком: удаление во время перечисления пропускает элементы)
 $leftover = @(Get-ChildItem Cert:\CurrentUser\My -ErrorAction SilentlyContinue |
     Where-Object { $_.Subject -eq "CN=CodeGuard Pipeline User" })

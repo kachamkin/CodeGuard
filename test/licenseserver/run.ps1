@@ -2,8 +2,8 @@
 #   Продукт Secret.epf зашифрован на сертификат сервера и лежит в products\Secret.cgp.
 #   licenses.json: лицензия по KeyId клиентского сертификата, maxConnections = 1.
 #   В 1С компонента получает продукт у сервера по взаимному TLS:
-#     — первый Извлечь берёт аренду (1/1) и пишет файл — успех, АрендаАктивна = Истина;
-#     — второй Извлечь (другой ИдентификаторКлиента) — отказ «превышен лимит»;
+#     — первый ИзвлечьДанные берёт аренду (1/1) и получает продукт как ДвоичныеДанные — успех, АрендаАктивна = Истина;
+#     — второй ИзвлечьДанные (другой ИдентификаторКлиента) — отказ «превышен лимит»;
 #     — после ОсвободитьЛицензию у первого второй проходит;
 #     — поддельный сервер с другим сертификатом отвергается пиннингом.
 # Сервер поднимается на localhost на время теста; клиентский сертификат удаляется после.
@@ -149,6 +149,17 @@ try {
     $addr = "127.0.0.1:$Port"
     $rogueAddr = "127.0.0.1:$roguePort"
     $test = @"
+// Продукт приходит как ДвоичныеДанные. Толстый клиент (обычное приложение) создаёт обработку только из файла —
+// ВнешниеОбработки.Подключить здесь адрес временного хранилища не принимает, — поэтому код сам пишет временный
+// файл и сразу удаляет его после создания объекта
+Function CreateProduct(Data)
+	ИмяФайла = ПолучитьИмяВременногоФайла("epf");
+	Data.Записать(ИмяФайла);
+	Обработка = ВнешниеОбработки.Создать(ИмяФайла, False);
+	УдалитьФайлы(ИмяФайла);
+	Return Обработка;
+EndFunction
+
 Procedure RunTests() Export
 	Log = New TextWriter("$log", TextEncoding.UTF8);
 	Try
@@ -157,32 +168,32 @@ Procedure RunTests() Export
 		G1 = New("AddIn.CG.CodeGuard");
 		G1.СерверЛицензий = "$addr";
 		G1.Продукт = "Secret";
-		P1 = G1.Извлечь("$serverCer", "$pfx", "$password");
-		If P1 <> "" And G1.АрендаАктивна = True Then
-			Log.WriteLine("[ OK ] first Извлечь acquires lease (1/1), file=" + G1.ИмяФайла);
-			Обр = ExternalDataProcessors.Create(P1, False);
+		P1 = G1.ИзвлечьДанные("$serverCer", "$pfx", "$password");
+		If P1 <> Undefined And G1.АрендаАктивна = True Then
+			Log.WriteLine("[ OK ] first ИзвлечьДанные acquires lease (1/1), file=" + G1.ИмяФайла);
+			Обр = CreateProduct(P1);
 			Log.WriteLine(?(Обр.Контрольная(2) = 30, "[ OK ] received processor works (Контрольная(2) = 30)", "[FAIL] received processor returns wrong value"));
 			Log.WriteLine(?(G1.ЛицензияВыдана = "Lease Test" And G1.МаксимумПодключений = 1, "[ OK ] license terms come from server", "[FAIL] license terms: " + G1.ЛицензияВыдана));
 		Else
-			Log.WriteLine("[FAIL] first Извлечь: " + G1.ПоследняяОшибка);
+			Log.WriteLine("[FAIL] first ИзвлечьДанные: " + G1.ПоследняяОшибка);
 		EndIf;
 
 		G2 = New("AddIn.CG.CodeGuard");
 		G2.СерверЛицензий = "$addr";
 		G2.Продукт = "Secret";
-		P2 = G2.Извлечь("$serverCer", "$pfx", "$password");
-		If P2 = "" And StrFind(G2.ПоследняяОшибка, "лимит") > 0 Then
-			Log.WriteLine("[ OK ] second Извлечь denied by limit");
+		P2 = G2.ИзвлечьДанные("$serverCer", "$pfx", "$password");
+		If P2 = Undefined And StrFind(G2.ПоследняяОшибка, "лимит") > 0 Then
+			Log.WriteLine("[ OK ] second ИзвлечьДанные denied by limit");
 		Else
-			Log.WriteLine("[FAIL] second Извлечь not denied: path=" + P2 + " err=" + G2.ПоследняяОшибка);
+			Log.WriteLine("[FAIL] second ИзвлечьДанные not denied: path=" + P2 + " err=" + G2.ПоследняяОшибка);
 		EndIf;
 
 		G1.ОсвободитьЛицензию();
 		Log.WriteLine(?(G1.АрендаАктивна = False, "[ OK ] release clears lease", "[FAIL] lease still active after release"));
 
-		P3 = G2.Извлечь("$serverCer", "$pfx", "$password");
-		If P3 <> "" And G2.АрендаАктивна = True Then
-			Log.WriteLine("[ OK ] after release second Извлечь succeeds");
+		P3 = G2.ИзвлечьДанные("$serverCer", "$pfx", "$password");
+		If P3 <> Undefined And G2.АрендаАктивна = True Then
+			Log.WriteLine("[ OK ] after release second ИзвлечьДанные succeeds");
 		Else
 			Log.WriteLine("[FAIL] after release: " + G2.ПоследняяОшибка);
 		EndIf;
@@ -194,8 +205,8 @@ Procedure RunTests() Export
 		G3 = New("AddIn.CG.CodeGuard");
 		G3.СерверЛицензий = "$rogueAddr";
 		G3.Продукт = "Secret";
-		P4 = G3.Извлечь("$serverCer", "$pfx", "$password");
-		If P4 = "" And StrFind(G3.ПоследняяОшибка, "TLS") > 0 Then
+		P4 = G3.ИзвлечьДанные("$serverCer", "$pfx", "$password");
+		If P4 = Undefined And StrFind(G3.ПоследняяОшибка, "TLS") > 0 Then
 			Log.WriteLine("[ OK ] rogue TLS server rejected by pinning");
 		Else
 			Log.WriteLine("[FAIL] rogue server not rejected: path=" + P4 + " err=" + G3.ПоследняяОшибка);
@@ -206,8 +217,8 @@ Procedure RunTests() Export
 		G4.СерверЛицензий = "$addr";
 		G4.Продукт = "Secret";
 		G4.ОтпечатокСертификата = G1.ОтпечатокСертификата;
-		P5 = G4.Извлечь("$serverCer");
-		If G1.ОтпечатокСертификата <> "" And P5 <> "" Then
+		P5 = G4.ИзвлечьДанные("$serverCer");
+		If G1.ОтпечатокСертификата <> "" And P5 <> Undefined Then
 			Log.WriteLine("[ OK ] installed cert used by thumbprint (no PFX)");
 		Else
 			Log.WriteLine("[FAIL] thumbprint: tp=" + G1.ОтпечатокСертификата + " err=" + G4.ПоследняяОшибка);
@@ -217,15 +228,15 @@ Procedure RunTests() Export
 		G5 = New("AddIn.CG.CodeGuard");
 		G5.СерверЛицензий = "$addr";
 		G5.Продукт = "Secret";
-		P6 = G5.Извлечь("$serverCer", "$(Join-Path $out 'stranger.pfx')", "$password");
-		Log.WriteLine(?(P6 = "" And StrFind(G5.ПоследняяОшибка, "Нет лицензии") > 0, "[ OK ] unlicensed client denied", "[FAIL] unlicensed: " + G5.ПоследняяОшибка));
-		P7 = G5.Извлечь("$serverCer", "$(Join-Path $out 'other.pfx')", "$password");
-		Log.WriteLine(?(P7 = "" And StrFind(G5.ПоследняяОшибка, "не распространяется") > 0, "[ OK ] license for another product denied", "[FAIL] product scope: " + G5.ПоследняяОшибка));
-		P8 = G5.Извлечь("$serverCer", "$(Join-Path $out 'old.pfx')", "$password");
-		Log.WriteLine(?(P8 = "" And StrFind(G5.ПоследняяОшибка, "истёк") > 0, "[ OK ] expired license denied", "[FAIL] expired: " + G5.ПоследняяОшибка));
+		P6 = G5.ИзвлечьДанные("$serverCer", "$(Join-Path $out 'stranger.pfx')", "$password");
+		Log.WriteLine(?(P6 = Undefined And StrFind(G5.ПоследняяОшибка, "Нет лицензии") > 0, "[ OK ] unlicensed client denied", "[FAIL] unlicensed: " + G5.ПоследняяОшибка));
+		P7 = G5.ИзвлечьДанные("$serverCer", "$(Join-Path $out 'other.pfx')", "$password");
+		Log.WriteLine(?(P7 = Undefined And StrFind(G5.ПоследняяОшибка, "не распространяется") > 0, "[ OK ] license for another product denied", "[FAIL] product scope: " + G5.ПоследняяОшибка));
+		P8 = G5.ИзвлечьДанные("$serverCer", "$(Join-Path $out 'old.pfx')", "$password");
+		Log.WriteLine(?(P8 = Undefined And StrFind(G5.ПоследняяОшибка, "истёк") > 0, "[ OK ] expired license denied", "[FAIL] expired: " + G5.ПоследняяОшибка));
 		G5.Продукт = "Missing";
-		P9 = G5.Извлечь("$serverCer", "$pfx", "$password");
-		Log.WriteLine(?(P9 = "" And StrFind(G5.ПоследняяОшибка, "не найден") > 0, "[ OK ] unknown product denied", "[FAIL] unknown product: " + G5.ПоследняяОшибка));
+		P9 = G5.ИзвлечьДанные("$serverCer", "$pfx", "$password");
+		Log.WriteLine(?(P9 = Undefined And StrFind(G5.ПоследняяОшибка, "не найден") > 0, "[ OK ] unknown product denied", "[FAIL] unknown product: " + G5.ПоследняяОшибка));
 	Except
 		Log.WriteLine("[FAIL] EXCEPTION: " + ErrorDescription());
 	EndTry;

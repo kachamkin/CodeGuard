@@ -1,7 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using CodeGuard.Native;
 
-// Компонента работает только под Windows (Native API 1С, Win32-диалог, хранилище сертификатов, ACL)
+// Компонента работает только под Windows (Native API 1С, Win32-диалог, хранилище сертификатов)
 [assembly: System.Runtime.Versioning.SupportedOSPlatform("windows")]
 
 namespace CodeGuard;
@@ -9,11 +9,10 @@ namespace CodeGuard;
 /// <summary>
 /// Объект "AddIn.&lt;ИД&gt;.CodeGuard" — клиент сервера лицензий.
 ///
-///   Строка Извлечь/Extract(СертификатСервера, Ключ = "", Пароль = "")
-///   ДвоичныеДанные ИзвлечьДанные/ExtractData(СертификатСервера, Ключ = "", Пароль = "") — то же, без файла на диске
+///   ДвоичныеДанные ИзвлечьДанные/ExtractData(СертификатСервера, Ключ = "", Пароль = "")
 ///
-/// Запрашивает у сервера (СерверЛицензий) продукт (Продукт) по взаимному TLS, пишет полученный файл
-/// во временный каталог и возвращает путь; пустая строка — ошибка (ПоследняяОшибка).
+/// Запрашивает у сервера (СерверЛицензий) продукт (Продукт) по взаимному TLS и возвращает его содержимое как
+/// ДвоичныеДанные — на диск ничего не пишется; Неопределено — ошибка (ПоследняяОшибка).
 /// СертификатСервера — .cer сервера (ДвоичныеДанные, путь или Base64): сервер обязан предъявить именно его.
 /// Ключ — PFX клиента (ДвоичныеДанные, путь или Base64) либо отпечаток установленного сертификата;
 /// пусто — берётся отпечаток из свойства ОтпечатокСертификата.
@@ -44,11 +43,10 @@ public sealed partial class CodeGuardAddIn : AddInObject
 
     private static readonly MethodDef[] s_methods =
     {
-        new("Extract", "Извлечь", 3, HasRetVal: true, Defaults: new object?[] { null, "", "" }),
+        new("ExtractData", "ИзвлечьДанные", 3, HasRetVal: true, Defaults: new object?[] { null, "", "" }),
         new("RenewLease", "ПродлитьЛицензию", 0, HasRetVal: true),
         new("ReleaseLease", "ОсвободитьЛицензию", 0, HasRetVal: true),
         new("AttachLease", "ПодхватитьАренду", 2, HasRetVal: true),
-        new("ExtractData", "ИзвлечьДанные", 3, HasRetVal: true, Defaults: new object?[] { null, "", "" }),
     };
 
     private string _lastError = string.Empty;
@@ -155,11 +153,10 @@ public sealed partial class CodeGuardAddIn : AddInObject
 
     public override bool Call(int index, ref TVariant ret, Span<TVariant> args) => index switch
     {
-        0 => Extract(ref ret, args),
+        0 => ExtractData(ref ret, args),
         1 => RenewLease(ref ret),
         2 => ReleaseLease(ref ret),
         3 => AttachLease(ref ret, args),
-        4 => ExtractData(ref ret, args),
         _ => Fail("Неизвестный метод"),
     };
 }

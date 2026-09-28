@@ -2,7 +2,7 @@
 #   1. упаковщиком создаются сертификаты (клиент с лицензией, посторонний клиент, сервер) и продукт
 #      из пробного файла со случайными байтами (шифруется на сертификат сервера);
 #   2. публикуются компонента (NativeAOT, без защищаемых данных) и сервер лицензий;
-#   3. сервер запускается на localhost, host.exe (MSVC) загружает DLL как 1cv8 и проверяет Извлечь во всех вариантах.
+#   3. сервер запускается на localhost, host.exe (MSVC) загружает DLL как 1cv8 и проверяет ИзвлечьДанные во всех вариантах.
 # Использование: .\run.ps1 [-SkipPublish] [-Port 19780]
 param(
     [switch]$SkipPublish,
@@ -70,7 +70,7 @@ if (-not $SkipPublish) {
     if ($LASTEXITCODE -ne 0) { throw "pack failed" }
     & $pack info --in (Join-Path $products "$product.cgp")
 
-    # Лицензия только для user: без ограничения подключений (host вызывает Извлечь много раз)
+    # Лицензия только для user: без ограничения подключений (host вызывает ИзвлечьДанные много раз)
     $licObj = @{ licenses = @(@{ keyId = $userKeyId; licensedTo = "Host Test"; maxConnections = 0 }) }
     ($licObj | ConvertTo-Json -Depth 5) | Set-Content -Path (Join-Path $out "licenses.json") -Encoding UTF8
     # Сервер принимает только licenses.json, подписанный производителем для KeyId его сертификата
@@ -90,7 +90,7 @@ if (-not $vsPath) { throw "Visual Studio with C++ tools not found" }
 Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
 Enter-VsDevShell -VsInstallPath $vsPath -DevCmdArguments "-arch=x64 -host_arch=x64" -SkipAutomaticLocation | Out-Null
 
-# Извлечь(сервер, pfx, пароль) устанавливает клиентский сертификат в CurrentUser\My — уберём тестовые
+# ИзвлечьДанные(сервер, pfx, пароль) устанавливает клиентский сертификат в CurrentUser\My — уберём тестовые
 # сертификаты и до, и после теста, чтобы не засорять хранилище.
 function Remove-TestCerts {
     # Собрать список целиком: удаление во время перечисления хранилища пропускает элементы
@@ -113,21 +113,11 @@ try {
     Start-Sleep -Seconds 2
     if ($server.HasExited) { Get-Content (Join-Path $out "server.log") | Write-Host; throw "license server exited" }
 
-    # Брошенная старая копия (имитация сбоя): при следующем Извлечь она должна удалиться
-    $cgTemp = Join-Path $env:TEMP "CodeGuard"
-    New-Item -ItemType Directory -Force -Path $cgTemp | Out-Null
-    $staleDir = Join-Path $cgTemp "stale-0000000000000000000000000000dead"
-    New-Item -ItemType Directory -Force -Path $staleDir | Out-Null
-    Set-Content -Path (Join-Path $staleDir "old.epf") -Value "x"
-    (Get-Item $staleDir).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddDays(-2)
-
     Write-Host "Running host.exe..."
     & .\host.exe (Join-Path $dist "CodeGuard.dll") "127.0.0.1:$Port" (Join-Path $out "server.cer") $product `
         (Join-Path $out "user.pfx") $userPassword (Join-Path $out $payloadName) $payloadName (Join-Path $out "stranger.pfx") $strangerPassword
     $code = $LASTEXITCODE
 
-    if (Test-Path $staleDir) { Write-Host "  [FAIL] stale extract not cleaned up" -ForegroundColor Red; if ($code -eq 0) { $code = 1 } }
-    else { Write-Host "  [ OK ] stale extract cleaned up on next Извлечь" }
     exit $code
 }
 finally {

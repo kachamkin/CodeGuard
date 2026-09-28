@@ -91,7 +91,7 @@ try {
     Write-Host ("  продукт: {0}   файл у клиента: {1}" -f $Product, $Name)
     Write-Host ("  обфускация: {0}" -f $(if ($NoObfuscate) { 'нет' } elseif ($RenamePrivates) { 'локальные + приватные' } else { 'локальные' }))
     Write-Host "  дальше: скопировать в каталог products сервера; в licenses.json — ""products"": [""$Product""] (или без списка — все продукты)"
-    Write-Host "  в 1С: Защита.Продукт = ""$Product""; Защита.Извлечь(СертификатСервера, Ключ, Пароль)"
+    Write-Host "  в 1С: Защита.Продукт = ""$Product""; Данные = Защита.ИзвлечьДанные(СертификатСервера, Ключ, Пароль)"
 }
 finally {
     try { Remove-Item $work -Recurse -Force } catch { }

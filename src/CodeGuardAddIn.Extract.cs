@@ -1,4 +1,3 @@
-using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using CodeGuard.Native;
@@ -7,37 +6,9 @@ namespace CodeGuard;
 
 public sealed partial class CodeGuardAddIn
 {
-    // Извлечь(СертификатСервера, Ключ = "", Пароль = "") — продукт во временный файл; возвращает путь или ""
-    private bool Extract(ref TVariant ret, Span<TVariant> args)
-    {
-        if (args.Length < 1)
-            return Fail("Извлечь: ожидаются параметры (СертификатСервера[, Ключ[, Пароль]])");
-
-        string path;
-        try
-        {
-            var content = FetchProduct(args);
-            try
-            {
-                path = WriteToTemp(_fileName, content);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(content);
-            }
-        }
-        catch (Exception ex)
-        {
-            _lastError = Describe(ex);
-            path = string.Empty;
-        }
-
-        return Platform.SetString(ref ret, path) || Fail("Не удалось выделить память под результат");
-    }
-
-    // ИзвлечьДанные(СертификатСервера, Ключ = "", Пароль = "") — продукт как ДвоичныеДанные, без файла на диске
-    // (например, для ВнешниеОбработки.Подключить через временное хранилище). Аренда и свойства — как у Извлечь;
-    // ошибка — Неопределено, причина в ПоследняяОшибка.
+    // ИзвлечьДанные(СертификатСервера, Ключ = "", Пароль = "") — продукт как ДвоичныеДанные; на диск ничего не
+    // пишется (обработка подключается через временное хранилище: ВнешниеОбработки.Подключить). Успех берёт
+    // аренду подключения; ошибка — Неопределено, причина в ПоследняяОшибка.
     private bool ExtractData(ref TVariant ret, Span<TVariant> args)
     {
         if (args.Length < 1)
@@ -65,7 +36,7 @@ public sealed partial class CodeGuardAddIn
         }
     }
 
-    // Общая часть Извлечь/ИзвлечьДанные: сброс состояния, аренда, содержимое продукта (обнуляет вызывающий)
+    // Сброс состояния, аренда, содержимое продукта (обнуляет вызывающий)
     private byte[] FetchProduct(Span<TVariant> args)
     {
         _lastError = string.Empty;
@@ -231,90 +202,5 @@ public sealed partial class CodeGuardAddIn
         _leaseServerCertificate = null;
         _leaseClientCertificate?.Dispose();
         _leaseClientCertificate = null;
-    }
-
-    // Брошенные копии старше этого возраста (после сбоя/если 1С не удалила файл) убираются при следующем Извлечь.
-    // Порог с запасом больше времени жизни любой обработки в сеансе, чтобы не удалить используемый файл.
-    private static readonly TimeSpan StaleAfter = TimeSpan.FromHours(12);
-
-    /// <summary>
-    /// Файл кладётся в собственный подкаталог %TEMP%\CodeGuard\ (сохраняет имя без коллизий). Каталог CodeGuard
-    /// ограничивается текущим пользователем, а брошенные старые копии удаляются — расшифрованные данные не
-    /// накапливаются в общедоступном месте.
-    /// </summary>
-    private static string WriteToTemp(string fileName, byte[] content)
-    {
-        var name = Path.GetFileName(fileName);
-        foreach (var invalid in Path.GetInvalidFileNameChars())
-            name = name.Replace(invalid, '_');
-        if (string.IsNullOrWhiteSpace(name))
-            name = "product.bin";
-
-        var root = Path.Combine(Path.GetTempPath(), "CodeGuard");
-        CreateRestrictedRoot(root);
-        CleanStale(root);
-
-        var directory = Path.Combine(root, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-
-        var path = Path.Combine(directory, name);
-        File.WriteAllBytes(path, content);
-        return path;
-    }
-
-    /// <summary>Создаёт каталог CodeGuard с доступом только для текущего пользователя (best-effort).</summary>
-    private static void CreateRestrictedRoot(string root)
-    {
-        if (Directory.Exists(root))
-            return;
-
-        try
-        {
-            var security = new DirectorySecurity();
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false); // убрать унаследованный широкий доступ
-            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-            if (identity.User != null)
-                security.AddAccessRule(new FileSystemAccessRule(identity.User,
-                    FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                    PropagationFlags.None, AccessControlType.Allow));
-            security.AddAccessRule(new FileSystemAccessRule(
-                new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null),
-                FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None, AccessControlType.Allow));
-
-            FileSystemAclExtensions.CreateDirectory(security, root);
-        }
-        catch
-        {
-            Directory.CreateDirectory(root); // не удалось задать ACL — каталог всё равно нужен (%TEMP% и так пер-пользователя)
-        }
-    }
-
-    /// <summary>Удаляет подкаталоги CodeGuard старше StaleAfter (брошенные копии), не трогая свежие.</summary>
-    private static void CleanStale(string root)
-    {
-        if (!Directory.Exists(root))
-            return;
-
-        var cutoff = DateTime.UtcNow - StaleAfter;
-        try
-        {
-            foreach (var directory in Directory.EnumerateDirectories(root))
-            {
-                try
-                {
-                    if (Directory.GetLastWriteTimeUtc(directory) < cutoff)
-                        Directory.Delete(directory, recursive: true);
-                }
-                catch
-                {
-                    // занят или нет прав — пропускаем
-                }
-            }
-        }
-        catch
-        {
-            // перечисление не удалось — не критично
-        }
     }
 }
