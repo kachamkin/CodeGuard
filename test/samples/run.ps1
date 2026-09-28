@@ -1,7 +1,9 @@
 ﻿# Проверка образца samples\1c в ТОНКОМ клиенте (режим синхронных вызовов «Не использовать»), два варианта:
 #   client — компонента на клиенте, аренда у объекта в модуле приложения (samples\1c\*.bsl);
 #   server — компонента на сервере 1С, аренда переживает серверный вызов: идентификатор в параметре сеанса,
-#            продление и освобождение новым объектом через ПодхватитьАренду (samples\1c\server\*.bsl).
+#            продление и освобождение новым объектом через ПодхватитьАренду (samples\1c\server\*.bsl);
+#   hybrid — продукт на сервере 1С, аренду подхватывает, продлевает и при выходе возвращает клиент
+#            (samples\1c\hybrid\*.bsl + серверная часть из samples\1c\server).
 # Для каждого варианта из XML собирается конфигурация с модулями образца как есть (константы, общий макет
 # с CodeGuard.zip, параметры сеанса), выполняется синтаксический контроль, и в 1cv8c.exe проходит сценарий
 # против консольного сервера лицензий с лимитом 1 подключение. Сертификат, который ставит активация,
@@ -216,6 +218,72 @@ $testServer = @'
 КонецПроцедуры
 '@
 
+# Для вариантов с параметрами сеанса (server, hybrid)
+$testServerSession = @'
+
+Функция АрендаСеанса() Экспорт
+	УстановитьПривилегированныйРежим(Истина);
+	Возврат ПараметрыСеанса.АрендаCodeGuard;
+КонецФункции
+
+// Освобождает аренду сеанса на сервере лицензий, не трогая параметры сеанса и клиента: для них она «потеряна»
+Процедура ОсвободитьАрендуВОбходКлиента() Экспорт
+	УстановитьПривилегированныйРежим(Истина);
+	Настройки = CodeGuardВызовСервера.НастройкиЛицензирования();
+	ПодключитьВнешнююКомпоненту("ОбщийМакет.CodeGuard", "CG", ТипВнешнейКомпоненты.Native);
+	Объект = Новый("AddIn.CG.CodeGuard");
+	Объект.СерверЛицензий = Настройки.СерверЛицензий;
+	Объект.ОтпечатокСертификата = Настройки.Отпечаток;
+	Если Объект.ПодхватитьАренду(ПараметрыСеанса.АрендаCodeGuard, Настройки.СертификатСервера) Тогда
+		Объект.ОсвободитьЛицензию();
+	КонецЕсли;
+КонецПроцедуры
+'@
+
+$hybridScenario = @'
+Асинх Процедура ВыполнитьАсинх(Знач Строка) Экспорт
+
+	Части = СтрРазделить(Строка, ";");
+	Лог = Части[3];
+	Попытка
+		CGТестСервер.Настроить(Части[1], Части[2]);
+		CodeGuardСервер.АктивироватьСервер(Новый ДвоичныеДанные(Части[4]), Части[5], "Secret");
+		Отметить(Лог, ЗначениеЗаполнено(CGТестСервер.Отпечаток()), "server activation installs and verifies the key");
+		Успешно = Ждать CodeGuardГибридКлиент.АктивироватьРабочееМестоАсинх(Части[4], Части[5], "Secret");
+		Отметить(Лог, Успешно, "workstation activation with the same licensee key");
+
+		Начато = Ждать CodeGuardГибридКлиент.НачатьАсинх("Secret");
+		Отметить(Лог, Начато, "1C server got the product, the client picked up the lease");
+		Отметить(Лог, CodeGuardГибридКлиент.ЛицензияДействует() И ЗащитаCodeGuard.ИдентификаторАренды = CGТестСервер.АрендаСеанса(),
+			"client holds the session lease");
+		Путь = CodeGuardСервер.ПолучитьПродукт("Secret");
+		Отметить(Лог, CGТестСервер.КонтрольнаяПоФайлу(Путь, 2) = 30, "processor from the server file works");
+		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0, "one lease for the session (limit 1 taken)");
+		CodeGuardГибридКлиент.ПродлитьЛицензию();
+		Отметить(Лог, CodeGuardГибридКлиент.ЛицензияДействует(), "renewed on the client");
+
+		// Сервер лицензий «забыл» аренду (как после истечения TTL): при продлении клиент берёт новую через сервер 1С
+		Прежняя = ЗащитаCodeGuard.ИдентификаторАренды;
+		CGТестСервер.ОсвободитьАрендуВОбходКлиента();
+		CodeGuardГибридКлиент.ПродлитьЛицензию();
+		Отметить(Лог, CodeGuardГибридКлиент.ЛицензияДействует() И ЗащитаCodeGuard.ИдентификаторАренды <> Прежняя
+			И ЗащитаCodeGuard.ИдентификаторАренды = CGТестСервер.АрендаСеанса(), "lost lease re-acquired through the 1C server");
+		Отметить(Лог, CGТестСервер.ФайлЕсть(CodeGuardСервер.ПолучитьПродукт("Secret")), "product file available again");
+		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0, "still one lease after re-acquire");
+	Исключение
+		CGТестСервер.Записать(Лог, "[FAIL] EXCEPTION: " + ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
+	КонецПопытки;
+	CGТестСервер.Записать(Лог, "DONE");
+	ЗавершитьРаботуСистемы(Истина); // ПриЗавершении возвращает аренду вызовом компоненты на клиенте
+
+КонецПроцедуры
+'@ + "`r`n" + @'
+
+Процедура Отметить(Лог, Условие, Текст)
+	CGТестСервер.Записать(Лог, ?(Условие, "[ OK ] ", "[FAIL] ") + Текст);
+КонецПроцедуры
+'@
+
 $mark = @'
 
 Процедура Отметить(Лог, Условие, Текст)
@@ -391,12 +459,24 @@ try {
 
     Write-Host "Variant 'server': component on the 1C server, lease survives server calls..."
     $appModule = (Get-Sample "server\МодульУправляемогоПриложения.bsl").Replace("Процедура ПриНачалеРаботыСистемы()", "Процедура ПриНачалеРаботыСистемыОбразца()")
+    $sessionParameters = @("АрендаCodeGuard", "ПродуктCodeGuard", "ФайлПродуктаCodeGuard")
+    $testServerSessionModule = @{ Name = "CGТестСервер"; Client = "false"; Server = "true"; Call = "true"; Text = ($testServer + $testServerSession) }
     $ib = New-VariantBase "server" @(
         @{ Name = "CodeGuardСервер"; Client = "false"; Server = "true"; Call = "true"; Text = (Get-Sample "server\CodeGuardСервер.bsl") },
         @{ Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; Text = $serverCall },
-        (& $testClientModule $serverScenario), $testServerModule) `
-        ($appModule + (Get-AppHook "ПриНачалеРаботыСистемыОбразца();")) @("АрендаCodeGuard", "ПродуктCodeGuard", "ФайлПродуктаCodeGuard") (Get-Sample "server\МодульСеанса.bsl")
+        (& $testClientModule $serverScenario), $testServerSessionModule) `
+        ($appModule + (Get-AppHook "ПриНачалеРаботыСистемыОбразца();")) $sessionParameters (Get-Sample "server\МодульСеанса.bsl")
     Invoke-Scenario "server" $ib 12 $false
+    Remove-TestCert
+
+    Write-Host "Variant 'hybrid': product on the 1C server, lease renewed and returned by the client..."
+    $ib = New-VariantBase "hybrid" @(
+        @{ Name = "CodeGuardСервер"; Client = "false"; Server = "true"; Call = "true"; Text = (Get-Sample "server\CodeGuardСервер.bsl") },
+        @{ Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; Text = $serverCall },
+        @{ Name = "CodeGuardГибридКлиент"; Client = "true"; Server = "false"; Call = "false"; Text = (Get-Sample "hybrid\CodeGuardГибридКлиент.bsl") },
+        (& $testClientModule $hybridScenario), $testServerSessionModule) `
+        ((Get-Sample "hybrid\МодульУправляемогоПриложения.bsl") + (Get-AppHook "")) $sessionParameters (Get-Sample "server\МодульСеанса.bsl")
+    Invoke-Scenario "hybrid" $ib 10 $true
 }
 finally {
     if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
@@ -405,5 +485,5 @@ finally {
 
 Write-Host ""
 if ($fail -gt 0) { Write-Host "$fail check(s) failed" -ForegroundColor Red; exit 1 }
-Write-Host "1C samples (thin client: client and server variants) OK" -ForegroundColor Green
+Write-Host "1C samples (thin client: client, server and hybrid variants) OK" -ForegroundColor Green
 exit 0

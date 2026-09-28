@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <bundle xmlns="http://v8.1c.ru/8.2/addin/bundle" name="CodeGuard">
-    <component os="Windows" path="CodeGuard.dll" type="native" arch="x86_64" client="true" clientExt="true" server="true"/>
+    <component os="Windows" path="@DLL@" type="native" arch="x86_64" client="true" clientExt="true" server="true"/>
 </bundle>

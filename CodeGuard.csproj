@@ -7,7 +7,7 @@
 
     Сборка:             dotnet publish -c Release           (Release подписывается автоматически, см. Signing.targets)
     Без подписи:        dotnet publish -c Release -p:SkipSigning=true
-    Результат:          dist\CodeGuard.zip (CodeGuard.dll + MANIFEST.XML)
+    Результат:          dist\CodeGuard.zip (CodeGuard_<версия>.dll + MANIFEST.XML), dist\CodeGuard.dll — для подключения по пути
   -->
 
   <PropertyGroup>
@@ -35,8 +35,8 @@
     <OptimizationPreference>Size</OptimizationPreference>
     <StackTraceSupport>false</StackTraceSupport>
 
-    <Version>1.0.0</Version>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.1.0</Version>
+    <FileVersion>1.1.0.0</FileVersion>
     <Company>Andrey Kachamkin</Company>
     <Authors>Andrey Kachamkin</Authors>
     <Product>CodeGuard AddIn for 1C:Enterprise</Product>
@@ -64,22 +64,28 @@
   <!-- Подпись NativeAOT-DLL (только Release): цель SignPublishedBinary -->
   <Import Project="$(MSBuildThisFileDirectory)Signing.targets" />
 
-  <!-- Упаковка в ZIP для ПодключитьВнешнююКомпоненту -->
+  <!-- Упаковка в ZIP для ПодключитьВнешнююКомпоненту.
+       Имя DLL в пакете содержит версию: клиент 1С помнит установленную компоненту по имени файла
+       (%APPDATA%\1C\1cv8\ExtCompT\registry.xml) и при том же имени продолжает подключать старую копию
+       после обновления макета. С новым именем новая версия ставится рядом. -->
   <Target Name="PackAddIn" AfterTargets="Publish" DependsOnTargets="SignPublishedBinary">
     <PropertyGroup>
       <_NativeDll>$(PublishDir)CodeGuard.dll</_NativeDll>
       <_Stage>$(IntermediateOutputPath)zipstage\</_Stage>
+      <_PackedDll>CodeGuard_$(Version.Replace('.', '_')).dll</_PackedDll>
+      <_Manifest>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\MANIFEST.XML').Replace('@DLL@', '$(_PackedDll)'))</_Manifest>
     </PropertyGroup>
 
     <Error Condition="!Exists('$(_NativeDll)')" Text="NativeAOT output not found: $(_NativeDll)" />
 
     <RemoveDir Directories="$(_Stage)" />
     <MakeDir Directories="$(_Stage);$(DistDir)" />
-    <Copy SourceFiles="$(_NativeDll);$(MSBuildProjectDirectory)\MANIFEST.XML" DestinationFolder="$(_Stage)" />
-    <Delete Files="$(DistDir)\CodeGuard.zip" />
+    <Copy SourceFiles="$(_NativeDll)" DestinationFiles="$(_Stage)$(_PackedDll)" />
+    <WriteLinesToFile File="$(_Stage)MANIFEST.XML" Lines="$(_Manifest)" Overwrite="true" Encoding="UTF-8" />
+    <Delete Files="$(DistDir)\CodeGuard.zip;$(DistDir)\MANIFEST.XML" />
     <ZipDirectory SourceDirectory="$(_Stage)" DestinationFile="$(DistDir)\CodeGuard.zip" Overwrite="true" />
-    <Copy SourceFiles="$(_NativeDll);$(MSBuildProjectDirectory)\MANIFEST.XML" DestinationFolder="$(DistDir)" />
-    <Message Importance="high" Text="1C add-in package: $(DistDir)\CodeGuard.zip" />
+    <Copy SourceFiles="$(_NativeDll)" DestinationFolder="$(DistDir)" />
+    <Message Importance="high" Text="1C add-in package: $(DistDir)\CodeGuard.zip ($(_PackedDll))" />
   </Target>
 
 </Project>
