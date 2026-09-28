@@ -10,6 +10,7 @@ namespace CodeGuard;
 /// Объект "AddIn.&lt;ИД&gt;.CodeGuard" — клиент сервера лицензий.
 ///
 ///   Строка Извлечь/Extract(СертификатСервера, Ключ = "", Пароль = "")
+///   ДвоичныеДанные ИзвлечьДанные/ExtractData(СертификатСервера, Ключ = "", Пароль = "") — то же, без файла на диске
 ///
 /// Запрашивает у сервера (СерверЛицензий) продукт (Продукт) по взаимному TLS, пишет полученный файл
 /// во временный каталог и возвращает путь; пустая строка — ошибка (ПоследняяОшибка).
@@ -47,6 +48,7 @@ public sealed partial class CodeGuardAddIn : AddInObject
         new("RenewLease", "ПродлитьЛицензию", 0, HasRetVal: true),
         new("ReleaseLease", "ОсвободитьЛицензию", 0, HasRetVal: true),
         new("AttachLease", "ПодхватитьАренду", 2, HasRetVal: true),
+        new("ExtractData", "ИзвлечьДанные", 3, HasRetVal: true, Defaults: new object?[] { null, "", "" }),
     };
 
     private string _lastError = string.Empty;
@@ -157,6 +159,7 @@ public sealed partial class CodeGuardAddIn : AddInObject
         1 => RenewLease(ref ret),
         2 => ReleaseLease(ref ret),
         3 => AttachLease(ref ret, args),
+        4 => ExtractData(ref ret, args),
         _ => Fail("Неизвестный метод"),
     };
 }

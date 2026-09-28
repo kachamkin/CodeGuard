@@ -167,6 +167,26 @@ static bool setPropString(IComponentBase* obj, long index, const std::wstring& v
     return ok;
 }
 
+// Число подкаталогов %TEMP%\CodeGuard (каждый Извлечь создаёт свой)
+static int countExtractDirs()
+{
+    wchar_t temp[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp);
+    std::wstring pattern = std::wstring(temp) + L"CodeGuard\\*";
+    WIN32_FIND_DATAW data;
+    HANDLE find = FindFirstFileW(pattern.c_str(), &data);
+    if (find == INVALID_HANDLE_VALUE)
+        return 0;
+    int count = 0;
+    do
+    {
+        if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wcscmp(data.cFileName, L".") != 0 && wcscmp(data.cFileName, L"..") != 0)
+            count++;
+    } while (FindNextFileW(find, &data));
+    FindClose(find);
+    return count;
+}
+
 static bool setPropBool(IComponentBase* obj, long index, bool value)
 {
     tVariant v; tVarInit(&v);
@@ -325,11 +345,12 @@ int main(int argc, char** argv)
     // --- метаданные
     printf("Metadata\n");
     CHECK(obj->GetNProps() == 14, "GetNProps == 14");
-    CHECK(obj->GetNMethods() == 4, "GetNMethods == 4");
+    CHECK(obj->GetNMethods() == 5, "GetNMethods == 5");
     CHECK(obj->FindMethod(L"Extract") == 0 && obj->FindMethod(L"Извлечь") == 0 && obj->FindMethod(L"извлечь") == 0, "FindMethod Extract / Извлечь (case-insensitive)");
     CHECK(obj->FindMethod(L"RenewLease") == 1 && obj->FindMethod(L"ПродлитьЛицензию") == 1, "FindMethod RenewLease / ПродлитьЛицензию");
     CHECK(obj->FindMethod(L"ReleaseLease") == 2 && obj->FindMethod(L"ОсвободитьЛицензию") == 2, "FindMethod ReleaseLease / ОсвободитьЛицензию");
     CHECK(obj->FindMethod(L"AttachLease") == 3 && obj->FindMethod(L"ПодхватитьАренду") == 3, "FindMethod AttachLease / ПодхватитьАренду");
+    CHECK(obj->FindMethod(L"ExtractData") == 4 && obj->FindMethod(L"ИзвлечьДанные") == 4, "FindMethod ExtractData / ИзвлечьДанные");
     CHECK(obj->FindMethod(L"Nope") == -1, "FindMethod unknown == -1");
     CHECK(obj->FindProp(L"Version") == PROP_VERSION && obj->FindProp(L"Версия") == PROP_VERSION, "FindProp Version / Версия");
     CHECK(obj->FindProp(L"LastError") == PROP_LAST_ERROR && obj->FindProp(L"ПоследняяОшибка") == PROP_LAST_ERROR, "FindProp LastError / ПоследняяОшибка");
@@ -548,6 +569,33 @@ int main(int argc, char** argv)
         CHECK(!attach(third, leaseId) && propString(third, PROP_LAST_ERROR).find(L"ОтпечатокСертификата") != std::wstring::npos,
               "AttachLease without Thumbprint: false, LastError names ОтпечатокСертификата");
         destroy(third);
+    }
+
+    // --- ИзвлечьДанные: продукт как ДвоичныеДанные, без файла во временном каталоге
+    printf("ExtractData(server.cer path, pfx path, password)\n");
+    {
+        int dirsBefore = countExtractDirs();
+        tVariant r; tVarInit(&r);
+        tVariant params[3];
+        params[0] = serverArg; // не освобождается здесь — это serverArg
+        setString(params[1], pfxPath);
+        setString(params[2], password);
+        bool ok = obj->CallAsFunc(4, &r, params, 3);
+        bool same = ok && r.vt == VTYPE_BLOB && r.strLen == original.size() &&
+                    memcmp(r.pstrVal, original.data(), original.size()) == 0;
+        freeVariant(r);
+        CHECK(same, "ExtractData returns the content as binary data (exact)");
+        CHECK(countExtractDirs() == dirsBefore, "ExtractData writes nothing to %TEMP%\\CodeGuard");
+        CHECK(propString(obj, PROP_FILE_NAME) == expectedName && propBool(obj, PROP_LEASE_ACTIVE), "ExtractData: FileName and lease as with Extract");
+
+        freeVariant(params[1]);
+        setString(params[1], L"not-a-key");
+        tVarInit(&r);
+        ok = obj->CallAsFunc(4, &r, params, 3);
+        CHECK(ok && r.vt == VTYPE_EMPTY && !propString(obj, PROP_LAST_ERROR).empty(), "ExtractData error: Undefined with LastError");
+        freeVariant(r);
+        freeVariant(params[1]);
+        freeVariant(params[2]);
     }
 
     // --- ОсвободитьЛицензию

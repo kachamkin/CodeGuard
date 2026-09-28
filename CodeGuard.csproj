@@ -35,8 +35,8 @@
     <OptimizationPreference>Size</OptimizationPreference>
     <StackTraceSupport>false</StackTraceSupport>
 
-    <Version>1.1.0</Version>
-    <FileVersion>1.1.0.0</FileVersion>
+    <Version>1.2.0</Version>
+    <FileVersion>1.2.0.0</FileVersion>
     <Company>Andrey Kachamkin</Company>
     <Authors>Andrey Kachamkin</Authors>
     <Product>CodeGuard AddIn for 1C:Enterprise</Product>

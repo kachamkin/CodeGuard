@@ -7,26 +7,24 @@ namespace CodeGuard;
 
 public sealed partial class CodeGuardAddIn
 {
-    // Извлечь(СертификатСервера, Ключ = "", Пароль = "")
+    // Извлечь(СертификатСервера, Ключ = "", Пароль = "") — продукт во временный файл; возвращает путь или ""
     private bool Extract(ref TVariant ret, Span<TVariant> args)
     {
         if (args.Length < 1)
             return Fail("Извлечь: ожидаются параметры (СертификатСервера[, Ключ[, Пароль]])");
 
-        _lastError = string.Empty;
-        _cancelled = false;
-        _fileName = string.Empty;
-        _expires = null;
-        _maxConnections = 0;
-        _licensedTo = string.Empty;
-
         string path;
         try
         {
-            var password = args.Length > 2 ? Platform.GetString(args[2]) : string.Empty;
-            path = args.Length > 1
-                ? ExtractCore(args[0], args[1], password)
-                : ExtractCore(args[0], default, password);
+            var content = FetchProduct(args);
+            try
+            {
+                path = WriteToTemp(_fileName, content);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(content);
+            }
         }
         catch (Exception ex)
         {
@@ -37,7 +35,53 @@ public sealed partial class CodeGuardAddIn
         return Platform.SetString(ref ret, path) || Fail("Не удалось выделить память под результат");
     }
 
-    private string ExtractCore(in TVariant serverArg, in TVariant keyArg, string password)
+    // ИзвлечьДанные(СертификатСервера, Ключ = "", Пароль = "") — продукт как ДвоичныеДанные, без файла на диске
+    // (например, для ВнешниеОбработки.Подключить через временное хранилище). Аренда и свойства — как у Извлечь;
+    // ошибка — Неопределено, причина в ПоследняяОшибка.
+    private bool ExtractData(ref TVariant ret, Span<TVariant> args)
+    {
+        if (args.Length < 1)
+            return Fail("ИзвлечьДанные: ожидаются параметры (СертификатСервера[, Ключ[, Пароль]])");
+
+        byte[] content;
+        try
+        {
+            content = FetchProduct(args);
+        }
+        catch (Exception ex)
+        {
+            _lastError = Describe(ex);
+            Platform.SetEmpty(ref ret);
+            return true;
+        }
+
+        try
+        {
+            return Platform.SetBlob(ref ret, content) || Fail("Не удалось выделить память под результат");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(content);
+        }
+    }
+
+    // Общая часть Извлечь/ИзвлечьДанные: сброс состояния, аренда, содержимое продукта (обнуляет вызывающий)
+    private byte[] FetchProduct(Span<TVariant> args)
+    {
+        _lastError = string.Empty;
+        _cancelled = false;
+        _fileName = string.Empty;
+        _expires = null;
+        _maxConnections = 0;
+        _licensedTo = string.Empty;
+
+        var password = args.Length > 2 ? Platform.GetString(args[2]) : string.Empty;
+        return args.Length > 1
+            ? ExtractCore(args[0], args[1], password)
+            : ExtractCore(args[0], default, password);
+    }
+
+    private byte[] ExtractCore(in TVariant serverArg, in TVariant keyArg, string password)
     {
         if (_licenseServer.Length == 0)
             throw new InvalidOperationException("Не задан СерверЛицензий");
@@ -63,26 +107,19 @@ public sealed partial class CodeGuardAddIn
             if (!response.Lease.Granted)
                 throw new UnauthorizedAccessException("Сервер лицензий отказал: " + response.Lease.Reason);
 
-            try
-            {
-                _fileName = response.FileName;
-                _expires = response.Expires;
-                _maxConnections = response.Lease.Max;
-                _licensedTo = response.LicensedTo;
+            _fileName = response.FileName;
+            _expires = response.Expires;
+            _maxConnections = response.Lease.Max;
+            _licensedTo = response.LicensedTo;
 
-                _leaseId = response.Lease.LeaseId;
-                _leaseServer = _licenseServer;
-                _leaseServerCertificate = serverCertificate;
-                _leaseClientCertificate = clientCertificate;
-                serverCertificate = null; // владение перешло аренде
-                clientCertificate = null;
+            _leaseId = response.Lease.LeaseId;
+            _leaseServer = _licenseServer;
+            _leaseServerCertificate = serverCertificate;
+            _leaseClientCertificate = clientCertificate;
+            serverCertificate = null; // владение перешло аренде
+            clientCertificate = null;
 
-                return WriteToTemp(response.FileName, response.Content);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(response.Content);
-            }
+            return response.Content; // расшифрованное содержимое — вызывающий обнуляет его после использования
         }
         finally
         {
