@@ -1,4 +1,5 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
 
   <Package Name="CodeGuard License Server" Language="1049" Codepage="1251" Version="$(var.ProductVersion)"
            Manufacturer="Andrey Kachamkin" UpgradeCode="6E9F4C1A-2B7D-4E3F-9A61-CE0D5B8F2A44"
@@ -25,8 +26,12 @@
     <Property Id="CG_EXPIRES" Secure="yes" />
     <Property Id="CG_MAXCONN" Value="0" Secure="yes" />
     <Property Id="CG_PORT" Value="9773" Secure="yes" />
-    <!-- Флажок: пусто — только localhost, "1" — все интерфейсы -->
+    <!-- Флажок: пусто — только localhost, "1" — все интерфейсы (и правило брандмауэра, см. компонент FirewallRule) -->
     <Property Id="CG_BINDANY" Secure="yes" />
+    <!-- Удалённые адреса для правила брандмауэра: * — любые; например LocalSubnet или 10.0.0.0/8,192.168.1.10 -->
+    <Property Id="CG_FWREMOTE" Value="*" Secure="yes" />
+    <!-- Профили сети для правила: маска NET_FW_PROFILE2 — 1 «Домен», 2 «Частная», 4 «Общедоступная»; 3 = домен + частная -->
+    <Property Id="CG_FWPROFILE" Value="3" />
     <!-- Флажок: пусто — служба под виртуальной учётной записью (наименьшие права); "1" — под LocalSystem -->
     <Property Id="CG_LOCALSYSTEM" Secure="yes" />
 
@@ -104,6 +109,19 @@
       <Component Id="Docs" Directory="INSTALLFOLDER" Guid="D9A4B5C6-4455-4D88-BFAE-C03B4C5D6E7F" Bitness="always64">
         <File Id="filReadme" Name="README-server.md" KeyPath="yes"
               Source="$(var.ProjectDir)..\CodeGuard.LicenseServer\README.md" />
+      </Component>
+
+      <!-- Правило брандмауэра — только при «Принимать подключения из сети» (как у помощника: "1" или "true").
+           Входящие TCP на порт службы, только для exe и службы сервера лицензий, профили «Домен» и «Частная»
+           (не «Общедоступная»); CG_FWREMOTE сужает круг удалённых адресов. Удаляется вместе с программой. -->
+      <Component Id="FirewallRule" Directory="INSTALLFOLDER" Guid="FBC6D7E8-6677-4FAA-81C0-E25D6E7F8091" Bitness="always64"
+                 Condition="CG_BINDANY = &quot;1&quot; OR CG_BINDANY ~= &quot;true&quot;">
+        <RegistryValue Root="HKLM" Key="Software\Andrey Kachamkin\CodeGuard License Server" Name="FirewallRule" Type="integer" Value="1" KeyPath="yes" />
+        <fw:FirewallException Id="fwLicenseServer" Name="CodeGuard License Server"
+                              Description="Сервер лицензий CodeGuard: входящие подключения клиентов (взаимный TLS)"
+                              Port="[CG_PORT]" Protocol="tcp" Program="[#filServer]" Service="CodeGuardLicense" Profile="[CG_FWPROFILE]">
+          <fw:RemoteAddress Value="[CG_FWREMOTE]" />
+        </fw:FirewallException>
       </Component>
 
       <!-- Каталог products. Сгенерированные при установке файлы убирает помощник (remove purge) — только при

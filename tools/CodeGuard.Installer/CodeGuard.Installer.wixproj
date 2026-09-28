@@ -27,9 +27,25 @@
     <DefineConstants>$(DefineConstants);ActionsDll=$(ActionsDll);ProductVersion=$(ProductVersion)</DefineConstants>
   </PropertyGroup>
 
+  <!-- С файлом .wxl (Firewall.ru-RU.wxl) WiX SDK кладёт MSI в подпапку культуры bin\<Конфигурация>\ru-RU\, даже
+       при единственной культуре. Культура у нас одна — оставляем MSI в bin\<Конфигурация>\, как без .wxl
+       (на этот путь рассчитаны setup.exe, тесты и документация). -->
+  <Target Name="SingleCultureOutputFolder" AfterTargets="AssignTargetPaths">
+    <ItemGroup>
+      <CultureGroup>
+        <OutputFolder></OutputFolder>
+      </CultureGroup>
+    </ItemGroup>
+    <PropertyGroup>
+      <TargetPath>$(TargetDir)$(TargetFileName)</TargetPath>
+      <TargetPdbPath>$(TargetPdbDir)$(TargetPdbFileName)</TargetPdbPath>
+    </PropertyGroup>
+  </Target>
+
   <ItemGroup>
     <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
     <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Firewall.wixext" Version="5.0.2" />
   </ItemGroup>
 
   <!-- Подпись MSI тем же сертификатом из хранилища, что и бинарники (см. Signing.targets) -->

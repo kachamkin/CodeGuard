@@ -26,6 +26,7 @@ function Remove-TestCerts {
 }
 
 . (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
+. (Join-Path $PSScriptRoot "firewall.ps1")
 
 $vsInstaller = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
 if ((Test-Path $vsInstaller) -and (($env:PATH -split ";") -notcontains $vsInstaller)) { $env:PATH = "$vsInstaller;$env:PATH" }
@@ -38,6 +39,7 @@ $log = Join-Path $out "msi-install.log"
 try {
     Remove-TestCerts
     & sc.exe delete $Service *>$null
+    Remove-CgFirewallRules
 
     Write-Host "Building MSI (publishes server, setup helper and component itself)..."
     dotnet build (Join-Path $root "tools\CodeGuard.Pack") -c Release -nologo -v q | Out-Null
@@ -59,13 +61,14 @@ try {
     $props = [ordered]@{
         CG_SUBJECT = "CN=CodeGuard License Server"
         CG_PAYLOAD = $payload; CG_PRODUCT = "Demo"; CG_CLIENTCER = (Join-Path $out "client.cer")
-        CG_LICENSEDTO = "Installer Test"; CG_MAXCONN = "2"; CG_PORT = "$Port"; CG_BINDANY = "0"
+        CG_LICENSEDTO = "Installer Test"; CG_MAXCONN = "2"; CG_PORT = "$Port"; CG_BINDANY = "1"; CG_FWREMOTE = "LocalSubnet"
     }
     $cmd = "/i `"$msi`" /qn /l*v `"$log`" " + (($props.GetEnumerator() | ForEach-Object { "$($_.Key)=`"$($_.Value)`"" }) -join " ")
     $p = Start-Process msiexec.exe -ArgumentList $cmd -Wait -PassThru
     Check "install exit code 0" ($p.ExitCode -eq 0) ("code=" + $p.ExitCode)
 
     Check "server exe installed" (Test-Path (Join-Path $installFolder "CodeGuard.LicenseServer.exe"))
+    Test-CgFirewallRule $Port (Join-Path $installFolder "CodeGuard.LicenseServer.exe") $Service "LocalSubnet"
     Check "component zip installed" (Test-Path (Join-Path $installFolder "CodeGuard.zip"))
     Check "server.cer generated" (Test-Path (Join-Path $installFolder "server.cer"))
     Check "product encrypted" (Test-Path (Join-Path $installFolder "products\Demo.cgp"))
@@ -95,6 +98,7 @@ try {
     Check "uninstall exit code 0" ($p.ExitCode -eq 0) ("code=" + $p.ExitCode)
     Start-Sleep -Seconds 1
     Check "service removed" (-not (Get-Service -Name $Service -ErrorAction SilentlyContinue))
+    Check "firewall rule removed" (@(Get-CgFirewallRules).Count -eq 0)
     Check "install folder removed (data purged)" (-not (Test-Path $installFolder))
     Check "TPM key and server cert kept for reinstall" (@(Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq "CN=CodeGuard License Server" }).Count -eq 1)
 
@@ -105,6 +109,7 @@ try {
 }
 finally {
     & sc.exe delete $Service *>$null
+    Remove-CgFirewallRules
     # Ключ сервера в TPM удаление MSI оставляет — тест убирает его сам
     $setupExe = Join-Path $root "tools\CodeGuard.Setup\bin\Release\net10.0\win-x64\publish\CodeGuard.Setup.exe"
     if (Test-Path $setupExe) { & $setupExe remove --service-name $Service --remove-cert 1 | Out-Null }

@@ -31,6 +31,7 @@
     <Variable Name="CG_PORT" bal:Overridable="yes" />
     <Variable Name="CG_BINDANY" bal:Overridable="yes" />
     <Variable Name="CG_LOCALSYSTEM" bal:Overridable="yes" />
+    <Variable Name="CG_FWREMOTE" bal:Overridable="yes" />
 
     <Chain>
       <MsiPackage SourceFile="$(var.ProjectDir)..\CodeGuard.Installer\bin\$(var.Configuration)\CodeGuardLicenseServer.msi">
@@ -45,6 +46,7 @@
         <MsiProperty Name="CG_PORT" Value="[CG_PORT]" Condition="CG_PORT" />
         <MsiProperty Name="CG_BINDANY" Value="[CG_BINDANY]" Condition="CG_BINDANY" />
         <MsiProperty Name="CG_LOCALSYSTEM" Value="[CG_LOCALSYSTEM]" Condition="CG_LOCALSYSTEM" />
+        <MsiProperty Name="CG_FWREMOTE" Value="[CG_FWREMOTE]" Condition="CG_FWREMOTE" />
       </MsiPackage>
     </Chain>
 

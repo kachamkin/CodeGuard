@@ -32,7 +32,7 @@
 
         <Control Id="BindAny" Type="CheckBox" X="20" Y="157" Width="330" Height="15" Property="CG_BINDANY" CheckBoxValue="1" Text="Принимать подключения из сети (иначе — только с этого компьютера)" />
 
-        <Control Id="Hint" Type="Text" X="20" Y="178" Width="330" Height="48" NoPrefix="yes" Text="Пустой срок — бессрочно. Лицензия записывается черновиком и вступает в силу после подписи производителя (licenses.sig; KeyId сервера — в activation.txt). До этого служба продукты не выдаёт. Для доступа из сети откройте порт в брандмауэре." />
+        <Control Id="Hint" Type="Text" X="20" Y="178" Width="330" Height="48" NoPrefix="yes" Text="Пустой срок — бессрочно. Лицензия записывается черновиком и вступает в силу после подписи производителя (licenses.sig; KeyId сервера — в activation.txt). До этого служба продукты не выдаёт. Для доступа из сети установка откроет порт в брандмауэре." />
 
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Строки расширения WixToolset.Firewall: в самом расширении нет локализации ru-RU (только английская),
+     а сборка MSI идёт с культурой ru-RU. Тексты показываются в ходе установки и в сообщении об ошибке. -->
+<WixLocalization Culture="ru-RU" Codepage="1251" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="WixSchedFirewallExceptionsInstall" Value="Настройка брандмауэра Windows" />
+  <String Id="WixSchedFirewallExceptionsUninstall" Value="Настройка брандмауэра Windows" />
+  <String Id="WixRollbackFirewallExceptionsInstall" Value="Откат настройки брандмауэра Windows" />
+  <String Id="WixExecFirewallExceptionsInstall" Value="Добавление правила брандмауэра Windows" />
+  <String Id="WixRollbackFirewallExceptionsUninstall" Value="Откат настройки брандмауэра Windows" />
+  <String Id="WixExecFirewallExceptionsUninstall" Value="Удаление правила брандмауэра Windows" />
+  <String Id="msierrFirewallCannotConnect" Value="Не удалось подключиться к брандмауэру Windows. ([2]   [3]   [4]   [5])" />
+</WixLocalization>

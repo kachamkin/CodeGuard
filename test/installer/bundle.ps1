@@ -19,6 +19,8 @@ function Arp([switch]$All) { @(Get-ItemProperty "HKLM:\Software\Microsoft\Window
     Where-Object { $_.DisplayName -eq "CodeGuard License Server" -and ($All -or $_.SystemComponent -ne 1) }) }
 
 . (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
+. (Join-Path $PSScriptRoot "firewall.ps1")
+Remove-CgFirewallRules
 
 foreach ($need in "client.cer", "client.pfx", "run-state.json", "Demo.epf") {
     if (-not (Test-Path (Join-Path $out $need))) { throw "Сначала выполните test\installer\run.ps1 (нет $need)" }
@@ -43,6 +45,7 @@ try {
     $svc = Get-Service -Name $service -ErrorAction SilentlyContinue
     Check "service running" ($svc -and $svc.Status -eq "Running")
     Check "component zip installed" (Test-Path (Join-Path $installFolder "CodeGuard.zip"))
+    Check "no firewall rule without network access (CG_BINDANY not set)" (@(Get-CgFirewallRules).Count -eq 0)
     $arp = @(Arp)
     Check "one visible entry in Programs and Features (bundle)" ($arp.Count -eq 1) ("visible=" + $arp.Count + ", all=" + @(Arp -All).Count)
     Arp -All | ForEach-Object { Write-Host ("  {0}  SystemComponent={1}  Uninstall={2}" -f $_.PSChildName, $_.SystemComponent, $_.UninstallString) }
@@ -101,6 +104,7 @@ finally {
     Get-Process CodeGuardLicenseServerSetup -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     if (@(Arp -All).Count -gt 0) { Start-Process $setup -ArgumentList "/uninstall /quiet" -Wait | Out-Null }
     & sc.exe delete $service *>$null
+    Remove-CgFirewallRules
     # Ключ сервера в TPM удаление оставляет — тест убирает его сам
     $setupExe = Join-Path $root "tools\CodeGuard.Setup\bin\Release\net10.0\win-x64\publish\CodeGuard.Setup.exe"
     if (Test-Path $setupExe) { & $setupExe remove --service-name $service --remove-cert 1 | Out-Null }

@@ -26,6 +26,8 @@ function Served {
 }
 
 . (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
+. (Join-Path $PSScriptRoot "firewall.ps1")
+Remove-CgFirewallRules
 foreach ($need in "client.cer", "client.pfx", "run-state.json", "Demo.epf") {
     if (-not (Test-Path (Join-Path $out $need))) { throw "Сначала выполните test\installer\run.ps1 (нет $need)" }
 }
@@ -59,7 +61,7 @@ try {
     Check "built MSI versions are 1.0.0.0 and 1.0.1.0" ((MsiVersion $v1) -eq "1.0.0.0" -and (MsiVersion $v2) -eq "1.0.1.0") ("$(MsiVersion $v1) / $(MsiVersion $v2)")
 
     & $setupExe remove --service-name $service --remove-cert 1 | Out-Null   # чистый старт
-    $props = "CG_PAYLOAD=`"$(Join-Path $out 'Demo.epf')`" CG_PRODUCT=`"Demo`" CG_CLIENTCER=`"$(Join-Path $out 'client.cer')`" CG_LICENSEDTO=`"Upgrade Test`" CG_PORT=`"$Port`""
+    $props = "CG_PAYLOAD=`"$(Join-Path $out 'Demo.epf')`" CG_PRODUCT=`"Demo`" CG_CLIENTCER=`"$(Join-Path $out 'client.cer')`" CG_LICENSEDTO=`"Upgrade Test`" CG_PORT=`"$Port`" CG_BINDANY=`"1`""
 
     Write-Host "=== install 1.0.0 + activation ==="
     $p = Start-Process msiexec.exe -ArgumentList "/i `"$v1`" /qn $props" -Wait -PassThru
@@ -84,15 +86,19 @@ try {
     Check "service running after upgrade" ($svc -and $svc.Status -eq "Running")
     $r = Served
     Check "still activated after upgrade: product served without new signature" ($r -is [byte[]]) "$(if ($r -isnot [byte[]]) { $r })"
+    # Крупное обновление удаляет старую версию — правило брандмауэра новой версии должно остаться
+    Check "firewall rule kept after upgrade" (@(Get-CgFirewallRules).Count -eq 1) "count=$(@(Get-CgFirewallRules).Count)"
 
     Write-Host ""
     Write-Host "=== uninstall ==="
     $p = Start-Process msiexec.exe -ArgumentList "/x `"$v2`" /qn" -Wait -PassThru
     Check "uninstalled" ($p.ExitCode -eq 0) ("code=" + $p.ExitCode)
     Check "install folder removed" (-not (Test-Path $installFolder))
+    Check "firewall rule removed" (@(Get-CgFirewallRules).Count -eq 0)
 }
 finally {
     & sc.exe delete $service *>$null
+    Remove-CgFirewallRules
     if (Test-Path $setupExe) { & $setupExe remove --service-name $service --remove-cert 1 | Out-Null }
 }
 
