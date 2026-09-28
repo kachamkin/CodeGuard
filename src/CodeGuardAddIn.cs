@@ -16,6 +16,10 @@ namespace CodeGuard;
 /// СертификатСервера — .cer сервера (ДвоичныеДанные, путь или Base64): сервер обязан предъявить именно его.
 /// Ключ — PFX клиента (ДвоичныеДанные, путь или Base64) либо отпечаток установленного сертификата;
 /// пусто — берётся отпечаток из свойства ОтпечатокСертификата.
+///
+/// Аренда может пережить объект (серверный вызов 1С): ОсвобождатьПриУничтожении = Ложь, ИдентификаторАренды
+/// сохраняется (например, в параметре сеанса), а следующий объект берёт её через ПодхватитьАренду и продлевает
+/// или освобождает.
 /// </summary>
 public sealed partial class CodeGuardAddIn : AddInObject
 {
@@ -33,6 +37,8 @@ public sealed partial class CodeGuardAddIn : AddInObject
         new("LeaseActive", "АрендаАктивна"),
         new("Product", "Продукт", Writable: true),
         new("Thumbprint", "ОтпечатокСертификата", Writable: true),
+        new("LeaseId", "ИдентификаторАренды"),
+        new("ReleaseOnDestroy", "ОсвобождатьПриУничтожении", Writable: true),
     };
 
     private static readonly MethodDef[] s_methods =
@@ -40,6 +46,7 @@ public sealed partial class CodeGuardAddIn : AddInObject
         new("Extract", "Извлечь", 3, HasRetVal: true, Defaults: new object?[] { null, "", "" }),
         new("RenewLease", "ПродлитьЛицензию", 0, HasRetVal: true),
         new("ReleaseLease", "ОсвободитьЛицензию", 0, HasRetVal: true),
+        new("AttachLease", "ПодхватитьАренду", 2, HasRetVal: true),
     };
 
     private string _lastError = string.Empty;
@@ -53,6 +60,7 @@ public sealed partial class CodeGuardAddIn : AddInObject
     private string _clientId = Environment.MachineName + "/" + Guid.NewGuid().ToString("N");
     private string _product = string.Empty;
     private string _thumbprint = string.Empty;
+    private bool _releaseOnDestroy = true;
 
     // Действующая аренда и сертификаты, с которыми она получена (нужны для продления и освобождения)
     private string? _leaseId;
@@ -101,6 +109,11 @@ public sealed partial class CodeGuardAddIn : AddInObject
                 return Platform.SetString(ref value, _product);
             case 11:
                 return Platform.SetString(ref value, _thumbprint);
+            case 12:
+                return Platform.SetString(ref value, _leaseId ?? string.Empty);
+            case 13:
+                Platform.SetBool(ref value, _releaseOnDestroy);
+                return true;
             default:
                 return false;
         }
@@ -108,6 +121,12 @@ public sealed partial class CodeGuardAddIn : AddInObject
 
     public override bool SetProp(int index, ref TVariant value)
     {
+        if (index == 13)
+        {
+            _releaseOnDestroy = Platform.GetBool(value);
+            return true;
+        }
+
         var text = Platform.GetString(value).Trim();
         switch (index)
         {
@@ -129,13 +148,15 @@ public sealed partial class CodeGuardAddIn : AddInObject
         }
     }
 
-    public override void OnDone() => EndLease();
+    // При ОсвобождатьПриУничтожении = Ложь аренда остаётся на сервере: её продлит или освободит другой объект
+    public override void OnDone() => EndLease(release: _releaseOnDestroy);
 
     public override bool Call(int index, ref TVariant ret, Span<TVariant> args) => index switch
     {
         0 => Extract(ref ret, args),
         1 => RenewLease(ref ret),
         2 => ReleaseLease(ref ret),
+        3 => AttachLease(ref ret, args),
         _ => Fail("Неизвестный метод"),
     };
 }

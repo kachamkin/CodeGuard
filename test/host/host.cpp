@@ -156,7 +156,8 @@ static void removeExtracted(const std::wstring& path)
 // Свойства по индексу (см. s_props в CodeGuardAddIn.cs)
 enum { PROP_VERSION = 0, PROP_LAST_ERROR = 1, PROP_CANCELLED = 2, PROP_FILE_NAME = 3,
        PROP_LICENSE_EXPIRES = 4, PROP_MAX_CONNECTIONS = 5, PROP_LICENSED_TO = 6,
-       PROP_LICENSE_SERVER = 7, PROP_CLIENT_ID = 8, PROP_LEASE_ACTIVE = 9, PROP_PRODUCT = 10, PROP_THUMBPRINT = 11 };
+       PROP_LICENSE_SERVER = 7, PROP_CLIENT_ID = 8, PROP_LEASE_ACTIVE = 9, PROP_PRODUCT = 10, PROP_THUMBPRINT = 11,
+       PROP_LEASE_ID = 12, PROP_RELEASE_ON_DESTROY = 13 };
 
 static bool setPropString(IComponentBase* obj, long index, const std::wstring& value)
 {
@@ -164,6 +165,14 @@ static bool setPropString(IComponentBase* obj, long index, const std::wstring& v
     bool ok = obj->SetPropVal(index, &v);
     freeVariant(v);
     return ok;
+}
+
+static bool setPropBool(IComponentBase* obj, long index, bool value)
+{
+    tVariant v; tVarInit(&v);
+    v.vt = VTYPE_BOOL;
+    v.bVal = value;
+    return obj->SetPropVal(index, &v);
 }
 
 static std::wstring propString(IComponentBase* obj, long index)
@@ -315,11 +324,12 @@ int main(int argc, char** argv)
 
     // --- метаданные
     printf("Metadata\n");
-    CHECK(obj->GetNProps() == 12, "GetNProps == 12");
-    CHECK(obj->GetNMethods() == 3, "GetNMethods == 3");
+    CHECK(obj->GetNProps() == 14, "GetNProps == 14");
+    CHECK(obj->GetNMethods() == 4, "GetNMethods == 4");
     CHECK(obj->FindMethod(L"Extract") == 0 && obj->FindMethod(L"Извлечь") == 0 && obj->FindMethod(L"извлечь") == 0, "FindMethod Extract / Извлечь (case-insensitive)");
     CHECK(obj->FindMethod(L"RenewLease") == 1 && obj->FindMethod(L"ПродлитьЛицензию") == 1, "FindMethod RenewLease / ПродлитьЛицензию");
     CHECK(obj->FindMethod(L"ReleaseLease") == 2 && obj->FindMethod(L"ОсвободитьЛицензию") == 2, "FindMethod ReleaseLease / ОсвободитьЛицензию");
+    CHECK(obj->FindMethod(L"AttachLease") == 3 && obj->FindMethod(L"ПодхватитьАренду") == 3, "FindMethod AttachLease / ПодхватитьАренду");
     CHECK(obj->FindMethod(L"Nope") == -1, "FindMethod unknown == -1");
     CHECK(obj->FindProp(L"Version") == PROP_VERSION && obj->FindProp(L"Версия") == PROP_VERSION, "FindProp Version / Версия");
     CHECK(obj->FindProp(L"LastError") == PROP_LAST_ERROR && obj->FindProp(L"ПоследняяОшибка") == PROP_LAST_ERROR, "FindProp LastError / ПоследняяОшибка");
@@ -330,6 +340,9 @@ int main(int argc, char** argv)
     CHECK(obj->FindProp(L"LicensedTo") == PROP_LICENSED_TO && obj->FindProp(L"ЛицензияВыдана") == PROP_LICENSED_TO, "FindProp LicensedTo / ЛицензияВыдана");
     CHECK(obj->FindProp(L"Product") == PROP_PRODUCT && obj->FindProp(L"Продукт") == PROP_PRODUCT, "FindProp Product / Продукт");
     CHECK(obj->FindProp(L"Thumbprint") == PROP_THUMBPRINT && obj->FindProp(L"ОтпечатокСертификата") == PROP_THUMBPRINT, "FindProp Thumbprint / ОтпечатокСертификата");
+    CHECK(obj->FindProp(L"LeaseId") == PROP_LEASE_ID && obj->FindProp(L"ИдентификаторАренды") == PROP_LEASE_ID, "FindProp LeaseId / ИдентификаторАренды");
+    CHECK(obj->FindProp(L"ReleaseOnDestroy") == PROP_RELEASE_ON_DESTROY && obj->FindProp(L"ОсвобождатьПриУничтожении") == PROP_RELEASE_ON_DESTROY,
+          "FindProp ReleaseOnDestroy / ОсвобождатьПриУничтожении");
     for (long i = 0; i < obj->GetNMethods(); i++)
     {
         const WCHAR_T* en = obj->GetMethodName(i, 0);
@@ -346,10 +359,12 @@ int main(int argc, char** argv)
     }
     CHECK(obj->GetNParams(0) == 3 && obj->HasRetVal(0), "Extract: 3 params, has return value");
     CHECK(!obj->IsPropWritable(0) && !obj->IsPropWritable(1) && !obj->IsPropWritable(2) && !obj->IsPropWritable(3) &&
-          !obj->IsPropWritable(4) && !obj->IsPropWritable(5) && !obj->IsPropWritable(6) && !obj->IsPropWritable(9),
-          "read-only props: all except LicenseServer/ClientId/Product/Thumbprint");
+          !obj->IsPropWritable(4) && !obj->IsPropWritable(5) && !obj->IsPropWritable(6) && !obj->IsPropWritable(9) &&
+          !obj->IsPropWritable(PROP_LEASE_ID),
+          "read-only props: all except LicenseServer/ClientId/Product/Thumbprint/ReleaseOnDestroy");
     CHECK(obj->IsPropWritable(PROP_LICENSE_SERVER) && obj->IsPropWritable(PROP_CLIENT_ID) &&
-          obj->IsPropWritable(PROP_PRODUCT) && obj->IsPropWritable(PROP_THUMBPRINT), "LicenseServer / ClientId / Product / Thumbprint writable");
+          obj->IsPropWritable(PROP_PRODUCT) && obj->IsPropWritable(PROP_THUMBPRINT) && obj->IsPropWritable(PROP_RELEASE_ON_DESTROY),
+          "LicenseServer / ClientId / Product / Thumbprint / ReleaseOnDestroy writable");
 
     tVariant def; tVarInit(&def);
     CHECK(!obj->GetParamDefValue(0, 0, &def), "Extract/ServerCertificate is required (no default)");
@@ -391,6 +406,7 @@ int main(int argc, char** argv)
     CHECK(readFile(path1) == original, "received content equals original (binary exact)");
     CHECK(propString(obj, PROP_FILE_NAME) == expectedName, "FileName == packed name");
     CHECK(propBool(obj, PROP_LEASE_ACTIVE), "LeaseActive == true");
+    CHECK(!propString(obj, PROP_LEASE_ID).empty(), "LeaseId set after Extract");
     std::wstring thumbprint = propString(obj, PROP_THUMBPRINT);
     printf("  Thumbprint = %s\n", narrow(thumbprint.c_str()).c_str());
     CHECK(thumbprint.size() == 40, "Thumbprint of the installed client certificate");
@@ -468,6 +484,71 @@ int main(int argc, char** argv)
     std::wstring path5 = extract(obj, serverArg, pfxArg, password);
     freeVariant(pfxArg);
     CHECK(!path5.empty() && path5[0] != L'<' && propString(obj, PROP_LAST_ERROR).empty(), "success after failure clears LastError");
+
+    // --- Аренда переживает объект (серверный вызов 1С): ОсвобождатьПриУничтожении = Ложь, следующий объект
+    //     подхватывает её по ИдентификаторАренды, продлевает и освобождает
+    printf("Lease survives its object (ReleaseOnDestroy = false + AttachLease)\n");
+    auto create = [&]() -> IComponentBase* {
+        IComponentBase* o = nullptr;
+        if (pGetClassObject(L"CodeGuard", &o) == 0 || !o) return nullptr;
+        o->setMemManager(&memory);
+        o->Init(&connection);
+        setPropString(o, PROP_LICENSE_SERVER, server);
+        setPropString(o, PROP_PRODUCT, product);
+        setPropString(o, PROP_THUMBPRINT, thumbprint);
+        return o;
+    };
+    auto destroy = [&](IComponentBase*& o) { o->Done(); pDestroyObject(&o); };
+    auto callBool = [](IComponentBase* o, long method, tVariant* params, long count) -> bool {
+        tVariant r; tVarInit(&r);
+        bool result = o->CallAsFunc(method, &r, params, count) && r.vt == VTYPE_BOOL && r.bVal;
+        freeVariant(r);
+        return result;
+    };
+    auto attach = [&](IComponentBase* o, const std::wstring& id) -> bool {
+        tVariant args[2]; setString(args[0], id); setString(args[1], serverCerPath);
+        bool result = callBool(o, 3, args, 2);
+        freeVariant(args[0]); freeVariant(args[1]);
+        return result;
+    };
+    CHECK(propBool(obj, PROP_RELEASE_ON_DESTROY), "ReleaseOnDestroy == true by default");
+
+    IComponentBase* first = create();
+    tVariant noKey; setString(noKey, L"");
+    std::wstring path6 = first ? extract(first, serverArg, noKey, L"") : L"";
+    freeVariant(noKey);
+    std::wstring leaseId = first ? propString(first, PROP_LEASE_ID) : L"";
+    CHECK(!path6.empty() && path6[0] != L'<' && !leaseId.empty(), "Extract by thumbprint gives a LeaseId");
+    if (first)
+    {
+        CHECK(setPropBool(first, PROP_RELEASE_ON_DESTROY, false) && !propBool(first, PROP_RELEASE_ON_DESTROY), "set ReleaseOnDestroy = false");
+        destroy(first);
+    }
+    if (!path6.empty() && path6[0] != L'<') removeExtracted(path6);
+
+    IComponentBase* second = create();
+    if (second)
+    {
+        CHECK(attach(second, leaseId) && propBool(second, PROP_LEASE_ACTIVE) && propString(second, PROP_LEASE_ID) == leaseId,
+              "AttachLease picks up the lease by id");
+        CHECK(callBool(second, 1, nullptr, 0), "lease survived destruction of its object: RenewLease == true");
+        CHECK(callBool(second, 2, nullptr, 0) && !propBool(second, PROP_LEASE_ACTIVE), "ReleaseLease through the attached object");
+        destroy(second);
+    }
+
+    IComponentBase* third = create();
+    if (third)
+    {
+        attach(third, leaseId);
+        bool renewed = callBool(third, 1, nullptr, 0);
+        printf("  LastError = %s\n", narrow(propString(third, PROP_LAST_ERROR).c_str()).c_str());
+        CHECK(!renewed && !propBool(third, PROP_LEASE_ACTIVE) && propString(third, PROP_LAST_ERROR).find(L"отказал") != std::wstring::npos,
+              "released lease: RenewLease == false with the server's reason");
+        setPropString(third, PROP_THUMBPRINT, L"");
+        CHECK(!attach(third, leaseId) && propString(third, PROP_LAST_ERROR).find(L"ОтпечатокСертификата") != std::wstring::npos,
+              "AttachLease without Thumbprint: false, LastError names ОтпечатокСертификата");
+        destroy(third);
+    }
 
     // --- ОсвободитьЛицензию
     tVariant ret; tVarInit(&ret);

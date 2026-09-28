@@ -1,14 +1,15 @@
-﻿# Проверка образца samples\1c в ТОНКОМ клиенте (режим синхронных вызовов «Не использовать»):
-#   1. из XML собирается конфигурация: модули образца как есть, константы, общий макет с CodeGuard.zip,
-#      плюс тестовые модули CGТестКлиент/CGТестСервер (сценарий запускается из ПриНачалеРаботыСистемы);
-#   2. синтаксический контроль модулей (/CheckModules) для тонкого клиента и сервера;
-#   3. консольный сервер лицензий (лимит подключений 1) и сценарий в 1cv8c.exe: активация по PFX →
-#      продукт по отпечатку → работа обработки на сервере в безопасном режиме → продление → кэш →
-#      второй сеанс упирается в лимит → освобождение → второй сеанс получает подключение.
-# Клиентский сертификат, который ставит активация, удаляется после теста.
+﻿# Проверка образца samples\1c в ТОНКОМ клиенте (режим синхронных вызовов «Не использовать»), два варианта:
+#   client — компонента на клиенте, аренда у объекта в модуле приложения (samples\1c\*.bsl);
+#   server — компонента на сервере 1С, аренда переживает серверный вызов: идентификатор в параметре сеанса,
+#            продление и освобождение новым объектом через ПодхватитьАренду (samples\1c\server\*.bsl).
+# Для каждого варианта из XML собирается конфигурация с модулями образца как есть (константы, общий макет
+# с CodeGuard.zip, параметры сеанса), выполняется синтаксический контроль, и в 1cv8c.exe проходит сценарий
+# против консольного сервера лицензий с лимитом 1 подключение. Сертификат, который ставит активация,
+# удаляется после каждого варианта.
 param(
     [string]$Platform = "C:\Program Files\1cv8\8.3.27.2214\bin\1cv8.exe",
-    [int]$Port = 19880
+    [int]$Port = 19880,
+    [int]$LeaseTtl = 30   # короткий TTL сервера лицензий, чтобы проверить освобождение слота после конца сеанса
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,12 +18,8 @@ $null = & (Join-Path $root "test\keys\ensure-test-key.ps1")   # тестовый
 $thinClient = Join-Path (Split-Path $Platform) "1cv8c.exe"
 $samples = Join-Path $root "samples\1c"
 $out = Join-Path $PSScriptRoot "out"
-$ib = Join-Path $out "ib"
-$cfg = Join-Path $out "cfg"
-$epfSrc = Join-Path $out "epf"
 $dist = Join-Path $out "dist"
 $products = Join-Path $out "products"
-$log = Join-Path $out "result.txt"
 $pack = Join-Path $root "tools\CodeGuard.Pack\bin\Release\net10.0\CodeGuard.Pack.exe"
 $serverExe = Join-Path $root "tools\CodeGuard.LicenseServer\bin\Release\net10.0\win-x64\publish\CodeGuard.LicenseServer.exe"
 $subject = "CN=CodeGuard Sample Test"
@@ -53,34 +50,181 @@ function Remove-TestCert {
     foreach ($cert in $certs) { Remove-Item $cert.PSPath -Force -ErrorAction SilentlyContinue }
 }
 
-# Описание объекта конфигурации в формате выгрузки (заголовок MetaDataObject берётся из выгрузки пустой базы)
+. (Join-Path $PSScriptRoot "..\setup\tls-client.ps1")
+
+function Get-Sample([string]$file) { return [System.IO.File]::ReadAllText((Join-Path $samples $file), [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF) }
+
+# Описание объекта конфигурации в формате выгрузки (заголовок MetaDataObject — из выгрузки пустой базы)
 function Write-Object([string]$path, [string]$body) {
     Write-Bom $path ($script:header + "`r`n" + $body + "`r`n</MetaDataObject>`r`n")
 }
 
-function Add-CommonModule([string]$name, [bool]$client, [bool]$server, [bool]$serverCall, [string]$text) {
-    $flags = "<Global>false</Global><ClientManagedApplication>$($client.ToString().ToLower())</ClientManagedApplication>" +
-        "<Server>$($server.ToString().ToLower())</Server><ExternalConnection>false</ExternalConnection>" +
-        "<ClientOrdinaryApplication>$($client.ToString().ToLower())</ClientOrdinaryApplication>" +
-        "<ServerCall>$($serverCall.ToString().ToLower())</ServerCall><Privileged>false</Privileged><ReturnValuesReuse>DontUse</ReturnValuesReuse>"
-    Write-Object (Join-Path $cfg "CommonModules\$name.xml") "<CommonModule uuid=`"$([guid]::NewGuid())`"><Properties><Name>$name</Name><Synonym/><Comment/>$flags</Properties></CommonModule>"
-    Write-Bom (Join-Path $cfg "CommonModules\$name\Ext\Module.bsl") $text
-    $script:children += "<CommonModule>$name</CommonModule>"
-}
+$stringType = "<v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>{0}</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers>"
 
-function Add-Constant([string]$name, [string]$typeXml) {
-    $types = foreach ($t in @(@("ConstantManager", "Manager"), @("ConstantValueManager", "ValueManager"), @("ConstantValueKey", "ValueKey"))) {
-        "<xr:GeneratedType name=`"$($t[0]).$name`" category=`"$($t[1])`"><xr:TypeId>$([guid]::NewGuid())</xr:TypeId><xr:ValueId>$([guid]::NewGuid())</xr:ValueId></xr:GeneratedType>"
+# Собирает конфигурацию варианта и загружает её в новую базу. Возвращает путь к базе.
+function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, [string[]]$sessionParameters, [string]$sessionModule) {
+    $dir = Join-Path $out $name
+    $ib = Join-Path $dir "ib"
+    $cfg = Join-Path $dir "cfg"
+    New-Item -ItemType Directory -Force -Path $ib | Out-Null
+    Copy-Item $script:baseDump $cfg -Recurse
+    $session = @(); $commonModules = @(); $constants = @()
+
+    foreach ($p in $sessionParameters) {
+        Write-Object (Join-Path $cfg "SessionParameters\$p.xml") ("<SessionParameter uuid=`"$([guid]::NewGuid())`"><Properties><Name>$p</Name><Synonym/><Comment/>" +
+            "<Type>$($stringType -f 0)</Type></Properties></SessionParameter>")
+        $session += "<SessionParameter>$p</SessionParameter>"
     }
-    Write-Object (Join-Path $cfg "Constants\$name.xml") ("<Constant uuid=`"$([guid]::NewGuid())`"><InternalInfo>" + ($types -join "") +
-        "</InternalInfo><Properties><Name>$name</Name><Synonym/><Comment/><Type>$typeXml</Type></Properties></Constant>")
-    $script:constants += "<Constant>$name</Constant>"
+
+    Write-Object (Join-Path $cfg "CommonTemplates\CodeGuard.xml") "<CommonTemplate uuid=`"$([guid]::NewGuid())`"><Properties><Name>CodeGuard</Name><Synonym/><Comment/><TemplateType>AddIn</TemplateType></Properties></CommonTemplate>"
+    New-Item -ItemType Directory -Force -Path (Join-Path $cfg "CommonTemplates\CodeGuard\Ext") | Out-Null
+    Copy-Item (Join-Path $dist "CodeGuard.zip") (Join-Path $cfg "CommonTemplates\CodeGuard\Ext\Template.bin")
+
+    foreach ($m in $modules) {
+        $flags = "<Global>false</Global><ClientManagedApplication>$($m.Client)</ClientManagedApplication><Server>$($m.Server)</Server>" +
+            "<ExternalConnection>false</ExternalConnection><ClientOrdinaryApplication>$($m.Client)</ClientOrdinaryApplication>" +
+            "<ServerCall>$($m.Call)</ServerCall><Privileged>false</Privileged><ReturnValuesReuse>DontUse</ReturnValuesReuse>"
+        Write-Object (Join-Path $cfg "CommonModules\$($m.Name).xml") "<CommonModule uuid=`"$([guid]::NewGuid())`"><Properties><Name>$($m.Name)</Name><Synonym/><Comment/>$flags</Properties></CommonModule>"
+        Write-Bom (Join-Path $cfg "CommonModules\$($m.Name)\Ext\Module.bsl") $m.Text
+        $commonModules += "<CommonModule>$($m.Name)</CommonModule>"
+    }
+
+    foreach ($c in @(@("АдресСервераЛицензий", ($stringType -f 100)), @("СертификатСервераЛицензий", "<v8:Type>v8:ValueStorage</v8:Type>"),
+            @("ОтпечатокКлючаЛицензии", ($stringType -f 40)))) {
+        $types = foreach ($t in @(@("ConstantManager", "Manager"), @("ConstantValueManager", "ValueManager"), @("ConstantValueKey", "ValueKey"))) {
+            "<xr:GeneratedType name=`"$($t[0]).$($c[0])`" category=`"$($t[1])`"><xr:TypeId>$([guid]::NewGuid())</xr:TypeId><xr:ValueId>$([guid]::NewGuid())</xr:ValueId></xr:GeneratedType>"
+        }
+        Write-Object (Join-Path $cfg "Constants\$($c[0]).xml") ("<Constant uuid=`"$([guid]::NewGuid())`"><InternalInfo>" + ($types -join "") +
+            "</InternalInfo><Properties><Name>$($c[0])</Name><Synonym/><Comment/><Type>$($c[1])</Type></Properties></Constant>")
+        $constants += "<Constant>$($c[0])</Constant>"
+    }
+
+    Write-Bom (Join-Path $cfg "Ext\ManagedApplicationModule.bsl") $appModule
+    if ($sessionModule) { Write-Bom (Join-Path $cfg "Ext\SessionModule.bsl") $sessionModule }
+
+    $configPath = Join-Path $cfg "Configuration.xml"
+    $configXml = [System.IO.File]::ReadAllText($configPath, [System.Text.Encoding]::UTF8)
+    $configXml = $configXml.Replace("<Language>Русский</Language>", "<Language>Русский</Language>" +
+        (($session + "<CommonTemplate>CodeGuard</CommonTemplate>" + $commonModules + $constants) -join ""))
+    [System.IO.File]::WriteAllText($configPath, $configXml, $utf8Bom)
+    Remove-Item (Join-Path $cfg "ConfigDumpInfo.xml") -ErrorAction SilentlyContinue
+
+    Run1C $Platform @("CREATEINFOBASE", "File=`"$ib`"", "/DisableStartupDialogs") | Out-Null
+    $loadLog = Join-Path $dir "load.log"
+    $code = Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages",
+        "/LoadConfigFromFiles", "`"$cfg`"", "/UpdateDBCfg", "/Out", "`"$loadLog`"") 600
+    Check "[$name] configuration with the sample modules loaded" ($code -eq 0) ($(if ($code -ne 0) { (Get-Content $loadLog -ErrorAction SilentlyContinue) -join " " }))
+    if ($code -ne 0) { throw "configuration load failed" }
+
+    $checkLog = Join-Path $dir "check.log"
+    $code = Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages",
+        "/CheckModules", "-ThinClient", "-Server", "/Out", "`"$checkLog`"") 300
+    Check "[$name] syntax check (thin client + server)" ($code -eq 0) ((Get-Content $checkLog -Encoding UTF8 -ErrorAction SilentlyContinue) -join " ")
+    return $ib
 }
 
-function Get-Sample([string]$file) { return [System.IO.File]::ReadAllText((Join-Path $samples $file), [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF) }
+# Запускает сценарий в тонком клиенте; тестовый модуль пишет строки [ OK ]/[FAIL] и DONE в лог
+function Invoke-Scenario([string]$name, [string]$ib, [int]$expectedOk, [bool]$releasedAtExit) {
+    $log = Join-Path $out "$name\result.txt"
+    $parameters = "cgtest;127.0.0.1:$Port;$(Join-Path $out 'server.cer');$log;$(Join-Path $out 'client.pfx');$clientPassword"
+    $code = Run1C $thinClient @("/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages", "/C", "`"$parameters`"") 180
+    $lines = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
+    foreach ($line in $lines) {
+        $text = $line.Trim([char]0xFEFF)
+        if ($text -match '\[ OK \]') { Write-Host "[$name] $text" }
+        elseif ($text -match '\[FAIL\]') { Write-Host "[$name] $text" -ForegroundColor Red; $script:fail++ }
+    }
+    Check "[$name] thin client scenario finished" (($lines -match 'DONE').Count -gt 0) "exit=$code"
+    Check "[$name] all scenario steps ran" (($lines -match '\[ OK \]').Count -eq $expectedOk) "ok=$(($lines -match '\[ OK \]').Count) of $expectedOk"
 
-# Тестовый сценарий (клиент): параметры приходят через /C "cgtest;адрес;server.cer;лог;pfx;пароль"
-$testClient = @'
+    # Сеанс вышел, держа аренду (лимит 1). Вариант client возвращает её в ПриЗавершенииРаботыСистемы (без
+    # серверного вызова); вариант server при выходе вызвать сервер не может — слот освобождается по TTL.
+    $free, $reason = Test-SlotFree
+    if ($releasedAtExit) {
+        Check "[$name] lease returned when the session ended" $free $reason
+        return
+    }
+    Check "[$name] right after exit the slot is still held (no server calls at exit)" ((-not $free) -and $reason -match "лимит") $reason
+    $started = Get-Date
+    while (-not $free -and ((Get-Date) - $started).TotalSeconds -lt ($LeaseTtl + 15)) {
+        Start-Sleep -Seconds 3
+        $free, $reason = Test-SlotFree
+    }
+    Check "[$name] slot returned by TTL after the session ended" $free "after $([int]((Get-Date) - $started).TotalSeconds) s (TTL $LeaseTtl s) $reason"
+}
+
+# Свободен ли слот лицензии (лимит 1): берёт продукт по TLS и сразу возвращает аренду. Возвращает (Булево, причина).
+function Test-SlotFree {
+    try {
+        $bytes = Get-Product $Port (Join-Path $out "server.cer") (Join-Path $out "client.pfx") $clientPassword "Secret"
+        return ($bytes -is [byte[]]), ""
+    }
+    catch { return $false, $_.Exception.Message }
+}
+
+# --- Тестовые модули 1С
+
+$testServer = @'
+Процедура Настроить(Знач Адрес, Знач ФайлСертификата) Экспорт
+	Константы.АдресСервераЛицензий.Установить(Адрес);
+	Константы.СертификатСервераЛицензий.Установить(Новый ХранилищеЗначения(Новый ДвоичныеДанные(ФайлСертификата)));
+	Константы.ОтпечатокКлючаЛицензии.Установить("");
+КонецПроцедуры
+
+Функция Отпечаток() Экспорт
+	Возврат Константы.ОтпечатокКлючаЛицензии.Получить();
+КонецФункции
+
+// Обработка, подключённая по имени (вариант client)
+Функция Контрольная(Знач Имя, Знач Значение) Экспорт
+	Возврат ВнешниеОбработки.Создать(Имя).Контрольная(Значение);
+КонецФункции
+
+// Обработка из файла на сервере (вариант server) — так, как советует комментарий к ПолучитьПродукт
+Функция КонтрольнаяПоФайлу(Знач Путь, Знач Значение) Экспорт
+	ЗащитаОтОпасныхДействий = Новый ОписаниеЗащитыОтОпасныхДействий;
+	ЗащитаОтОпасныхДействий.ПредупреждатьОбОпасныхДействиях = Ложь;
+	Возврат ВнешниеОбработки.Создать(Путь, Ложь, ЗащитаОтОпасныхДействий).Контрольная(Значение);
+КонецФункции
+
+Функция ФайлЕсть(Знач Путь) Экспорт
+	Файл = Новый Файл(Путь);
+	Возврат Файл.Существует();
+КонецФункции
+
+// Другой «сеанс» с тем же ключом: "" — получил подключение (объект вернёт его в конце вызова), иначе причина отказа
+Функция ДругойСеансИзвлекает() Экспорт
+	Настройки = CodeGuardВызовСервера.НастройкиЛицензирования();
+	ПодключитьВнешнююКомпоненту("ОбщийМакет.CodeGuard", "CG", ТипВнешнейКомпоненты.Native);
+	Другой = Новый("AddIn.CG.CodeGuard");
+	Другой.СерверЛицензий = Настройки.СерверЛицензий;
+	Другой.Продукт = "Secret";
+	Другой.ОтпечатокСертификата = Настройки.Отпечаток;
+	Путь = Другой.Извлечь(Настройки.СертификатСервера);
+	Если Путь = "" Тогда
+		Возврат Другой.ПоследняяОшибка;
+	КонецЕсли;
+	Файл = Новый Файл(Путь);
+	УдалитьФайлы(Файл.Путь);
+	Возврат "";
+КонецФункции
+
+Процедура Записать(Знач Лог, Знач Текст) Экспорт
+	Запись = Новый ЗаписьТекста(Лог, КодировкаТекста.UTF8, , Истина);
+	Запись.ЗаписатьСтроку(Текст);
+	Запись.Закрыть();
+КонецПроцедуры
+'@
+
+$mark = @'
+
+Процедура Отметить(Лог, Условие, Текст)
+	CGТестСервер.Записать(Лог, ?(Условие, "[ OK ] ", "[FAIL] ") + Текст);
+КонецПроцедуры
+'@
+
+# Параметры приходят через /C "cgtest;адрес;server.cer;лог;pfx;пароль"
+$clientScenario = @'
 Асинх Процедура ВыполнитьАсинх(Знач Строка) Экспорт
 
 	Части = СтрРазделить(Строка, ";");
@@ -105,66 +249,79 @@ $testClient = @'
 		Отметить(Лог, Имя2 = Имя, "second call returns cached product");
 
 		// Другой «сеанс» с тем же ключом: лимит 1 занят
-		Настройки = CodeGuardВызовСервера.НастройкиЛицензирования();
-		Второй = Новый("AddIn.CG.CodeGuard");
-		Второй.СерверЛицензий = Настройки.СерверЛицензий;
-		Второй.Продукт = "Secret";
-		Второй.ОтпечатокСертификата = Настройки.Отпечаток;
-		Отметить(Лог, Второй.Извлечь(Настройки.СертификатСервера) = "" И СтрНайти(Второй.ПоследняяОшибка, "лимит") > 0,
-			"another session denied while the slot is held: " + Второй.ПоследняяОшибка);
+		Ошибка = CGТестСервер.ДругойСеансИзвлекает();
+		Отметить(Лог, СтрНайти(Ошибка, "лимит") > 0, "another session denied while the slot is held: " + Ошибка);
 
 		CodeGuardКлиент.ОсвободитьЛицензию();
 		Отметить(Лог, Не CodeGuardКлиент.ЛицензияДействует(), "release frees the lease");
-		Путь = Второй.Извлечь(Настройки.СертификатСервера);
-		Отметить(Лог, Путь <> "", "after release another session gets the slot " + Второй.ПоследняяОшибка);
-		Второй.ОсвободитьЛицензию();
+		Отметить(Лог, CGТестСервер.ДругойСеансИзвлекает() = "", "after release another session gets the slot");
+
+		// Выходим с удерживаемой арендой: её должен вернуть обработчик завершения (проверяет run.ps1 после выхода)
+		Ждать CodeGuardКлиент.ПолучитьПродуктАсинх("Secret", Новый УникальныйИдентификатор);
+		Отметить(Лог, CodeGuardКлиент.ЛицензияДействует(), "lease taken again before exit");
 	Исключение
 		CGТестСервер.Записать(Лог, "[FAIL] EXCEPTION: " + ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
 	КонецПопытки;
 	CGТестСервер.Записать(Лог, "DONE");
-	ЗавершитьРаботуСистемы(Ложь);
+	ЗавершитьРаботуСистемы(Истина); // как обычный выход: вызываются ПередЗавершением и ПриЗавершении
 
 КонецПроцедуры
+'@ + $mark
 
-Процедура Отметить(Лог, Условие, Текст)
-	CGТестСервер.Записать(Лог, ?(Условие, "[ OK ] ", "[FAIL] ") + Текст);
+$serverScenario = @'
+Асинх Процедура ВыполнитьАсинх(Знач Строка) Экспорт
+
+	Части = СтрРазделить(Строка, ";");
+	Лог = Части[3];
+	Попытка
+		CGТестСервер.Настроить(Части[1], Части[2]);
+		CodeGuardСервер.АктивироватьСервер(Новый ДвоичныеДанные(Части[4]), Части[5], "Secret");
+		Отметить(Лог, ЗначениеЗаполнено(CGТестСервер.Отпечаток()), "server activation saves the thumbprint");
+
+		// Серверный вызов: объект компоненты уничтожается в его конце, подключение должно остаться за сеансом
+		Путь = CodeGuardСервер.ПолучитьПродукт("Secret");
+		Отметить(Лог, CGТестСервер.ФайлЕсть(Путь), "product file saved on the 1C server");
+		Отметить(Лог, CGТестСервер.КонтрольнаяПоФайлу(Путь, 2) = 30, "processor created from the server file works");
+		Ошибка = CGТестСервер.ДругойСеансИзвлекает();
+		Отметить(Лог, СтрНайти(Ошибка, "лимит") > 0, "lease survived the server call: another session denied: " + Ошибка);
+
+		Отметить(Лог, CodeGuardСервер.ПродлитьАренду(), "renewed in another server call by a new object");
+		Отметить(Лог, CodeGuardСервер.ПолучитьПродукт("Secret") = Путь, "second call returns the same file");
+		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0, "still one lease for the session");
+
+		CodeGuardСервер.ОсвободитьАренду();
+		Отметить(Лог, Не CodeGuardСервер.ПродлитьАренду(), "no lease after release");
+		Отметить(Лог, Не CGТестСервер.ФайлЕсть(Путь), "product file removed on release");
+		Отметить(Лог, CGТестСервер.ДругойСеансИзвлекает() = "", "after release another session gets the slot");
+		Отметить(Лог, CGТестСервер.ДругойСеансИзвлекает() = "", "default ReleaseOnDestroy returns the slot at the end of a call");
+
+		// Выходим с удерживаемой арендой: её должен вернуть обработчик завершения (проверяет run.ps1 после выхода)
+		CodeGuardСервер.ПолучитьПродукт("Secret");
+		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0, "lease taken again before exit");
+	Исключение
+		CGТестСервер.Записать(Лог, "[FAIL] EXCEPTION: " + ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
+	КонецПопытки;
+	CGТестСервер.Записать(Лог, "DONE");
+	ЗавершитьРаботуСистемы(Истина); // как обычный выход: вызываются ПередЗавершением и ПриЗавершении
+
 КонецПроцедуры
-'@
+'@ + $mark
 
-$testServer = @'
-Процедура Настроить(Знач Адрес, Знач ФайлСертификата) Экспорт
-	Константы.АдресСервераЛицензий.Установить(Адрес);
-	Константы.СертификатСервераЛицензий.Установить(Новый ХранилищеЗначения(Новый ДвоичныеДанные(ФайлСертификата)));
-	Константы.ОтпечатокКлючаЛицензии.Установить("");
-КонецПроцедуры
-
-Функция Отпечаток() Экспорт
-	Возврат Константы.ОтпечатокКлючаЛицензии.Получить();
-КонецФункции
-
-Функция Контрольная(Знач Имя, Знач Значение) Экспорт
-	Возврат ВнешниеОбработки.Создать(Имя).Контрольная(Значение);
-КонецФункции
-
-Процедура Записать(Знач Лог, Знач Текст) Экспорт
-	Запись = Новый ЗаписьТекста(Лог, КодировкаТекста.UTF8, , Истина);
-	Запись.ЗаписатьСтроку(Текст);
-	Запись.Закрыть();
-КонецПроцедуры
-'@
-
-$appHook = @'
+function Get-AppHook([string]$callFirst) {
+    return @"
 
 // --- только для теста: запуск сценария
 Процедура ПриНачалеРаботыСистемы()
+	$callFirst
 	Если СтрНачинаетсяС(ПараметрЗапуска, "cgtest;") Тогда
 		CGТестКлиент.ВыполнитьАсинх(ПараметрЗапуска);
 	КонецЕсли;
 КонецПроцедуры
-'@
+"@
+}
 
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $ib, $products | Out-Null
+New-Item -ItemType Directory -Force -Path $products | Out-Null
 
 $server = $null
 try {
@@ -177,8 +334,10 @@ try {
     dotnet publish (Join-Path $root "CodeGuard.csproj") -c Release -nologo -v q "-p:DistDir=$dist" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "component publish failed" }
 
-    Write-Host "Creating infobase and product..."
-    Run1C $Platform @("CREATEINFOBASE", "File=`"$ib`"", "/DisableStartupDialogs") | Out-Null
+    Write-Host "Building the product and the base configuration dump..."
+    $buildIb = Join-Path $out "build-ib"
+    $epfSrc = Join-Path $out "epf"
+    Run1C $Platform @("CREATEINFOBASE", "File=`"$buildIb`"", "/DisableStartupDialogs") | Out-Null
     Write-Bom (Join-Path $epfSrc "Secret.xml") @"
 <?xml version="1.0" encoding="UTF-8"?>
 <MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" version="2.10">
@@ -192,48 +351,14 @@ try {
 </MetaDataObject>
 "@
     Write-Bom (Join-Path $epfSrc "Secret\Ext\ObjectModule.bsl") "Функция Контрольная(Значение) Экспорт`r`n`tВозврат Значение * 15;`r`nКонецФункции"
-    Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages",
+    Run1C $Platform @("DESIGNER", "/F", "`"$buildIb`"", "/DisableStartupDialogs", "/DisableStartupMessages",
         "/LoadExternalDataProcessorOrReportFromFiles", "`"$(Join-Path $epfSrc 'Secret.xml')`"", "`"$(Join-Path $out 'Secret.epf')`"") | Out-Null
+    $script:baseDump = Join-Path $out "base"
+    Run1C $Platform @("DESIGNER", "/F", "`"$buildIb`"", "/DisableStartupDialogs", "/DisableStartupMessages", "/DumpConfigToFiles", "`"$script:baseDump`"") | Out-Null
+    $baseXml = [System.IO.File]::ReadAllText((Join-Path $script:baseDump "Configuration.xml"), [System.Text.Encoding]::UTF8)
+    $script:header = ([regex]::Match($baseXml, '<\?xml[^>]*\?>\s*<MetaDataObject[^>]*>')).Value
 
-    Write-Host "Building configuration from the sample modules..."
-    Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages", "/DumpConfigToFiles", "`"$cfg`"") | Out-Null
-    $configXml = [System.IO.File]::ReadAllText((Join-Path $cfg "Configuration.xml"), [System.Text.Encoding]::UTF8)
-    $script:header = ([regex]::Match($configXml, '<\?xml[^>]*\?>\s*<MetaDataObject[^>]*>')).Value
-    $script:children = @()
-    $script:constants = @()
-
-    Write-Object (Join-Path $cfg "CommonTemplates\CodeGuard.xml") "<CommonTemplate uuid=`"$([guid]::NewGuid())`"><Properties><Name>CodeGuard</Name><Synonym/><Comment/><TemplateType>AddIn</TemplateType></Properties></CommonTemplate>"
-    New-Item -ItemType Directory -Force -Path (Join-Path $cfg "CommonTemplates\CodeGuard\Ext") | Out-Null
-    Copy-Item (Join-Path $dist "CodeGuard.zip") (Join-Path $cfg "CommonTemplates\CodeGuard\Ext\Template.bin")
-    $templates = @("<CommonTemplate>CodeGuard</CommonTemplate>")
-
-    Add-CommonModule "CodeGuardКлиент" $true $false $false (Get-Sample "CodeGuardКлиент.bsl")
-    Add-CommonModule "CodeGuardВызовСервера" $false $true $true (Get-Sample "CodeGuardВызовСервера.bsl")
-    Add-CommonModule "CGТестКлиент" $true $false $false $testClient
-    Add-CommonModule "CGТестСервер" $false $true $true $testServer
-    Add-Constant "АдресСервераЛицензий" "<v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>100</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers>"
-    Add-Constant "СертификатСервераЛицензий" "<v8:Type>v8:ValueStorage</v8:Type>"
-    Add-Constant "ОтпечатокКлючаЛицензии" "<v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>40</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers>"
-    Write-Bom (Join-Path $cfg "Ext\ManagedApplicationModule.bsl") ((Get-Sample "МодульУправляемогоПриложения.bsl") + $appHook)
-
-    $configXml = $configXml.Replace("<Language>Русский</Language>",
-        "<Language>Русский</Language>" + (($templates + $script:children + $script:constants) -join ""))
-    [System.IO.File]::WriteAllText((Join-Path $cfg "Configuration.xml"), $configXml, $utf8Bom)
-    Remove-Item (Join-Path $cfg "ConfigDumpInfo.xml") -ErrorAction SilentlyContinue
-
-    $loadLog = Join-Path $out "load.log"
-    $code = Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages",
-        "/LoadConfigFromFiles", "`"$cfg`"", "/UpdateDBCfg", "/Out", "`"$loadLog`"") 600
-    Check "configuration with the sample modules loaded" ($code -eq 0) ((Get-Content $loadLog -ErrorAction SilentlyContinue) -join " ")
-    if ($code -ne 0) { throw "configuration load failed" }
-
-    $checkLog = Join-Path $out "check.log"
-    $code = Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages",
-        "/CheckModules", "-ThinClient", "-Server", "/Out", "`"$checkLog`"") 300
-    $checkText = (Get-Content $checkLog -Encoding UTF8 -ErrorAction SilentlyContinue) -join "`n"
-    Check "syntax check (thin client + server)" ($code -eq 0) $checkText
-
-    Write-Host "Certificates, licenses and license server..."
+    Write-Host "Certificates, licenses and license server (limit 1)..."
     $serverOut = & $pack newcert --out (Join-Path $out "server") --usage server --password $serverPassword
     $serverKeyId = ([regex]::Match(($serverOut -join "`n"), 'KeyId=([0-9A-Fa-f]+)')).Groups[1].Value
     $clientOut = & $pack newcert --out (Join-Path $out "client") --usage client --subject $subject --password $clientPassword
@@ -247,20 +372,31 @@ try {
     $server = Start-Process -FilePath $serverExe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $out "server.log") -ArgumentList @(
         "--cert", "`"$(Join-Path $out 'server.pfx')`"", "--cert-password", $serverPassword,
         "--licenses", "`"$(Join-Path $out 'licenses.json')`"", "--products", "`"$products`"",
-        "--port", "$Port", "--state", "`"$(Join-Path $out 'state')`"")
+        "--port", "$Port", "--ttl", "$LeaseTtl", "--state", "`"$(Join-Path $out 'state')`"")
     Start-Sleep -Seconds 2
     if ($server.HasExited) { Get-Content (Join-Path $out "server.log") | Write-Host; throw "license server exited" }
 
-    Write-Host "Running the scenario in the thin client..."
-    $parameters = "cgtest;127.0.0.1:$Port;$(Join-Path $out 'server.cer');$log;$(Join-Path $out 'client.pfx');$clientPassword"
-    $code = Run1C $thinClient @("/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages", "/C", "`"$parameters`"") 180
-    $lines = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
-    foreach ($line in $lines) {
-        if ($line -match '\[ OK \]') { Write-Host $line.Trim([char]0xFEFF) }
-        elseif ($line -match '\[FAIL\]') { Write-Host $line.Trim([char]0xFEFF) -ForegroundColor Red; $fail++ }
-    }
-    Check "thin client scenario finished" (($lines -match 'DONE').Count -gt 0) "exit=$code"
-    Check "all scenario steps ran" (($lines -match '\[ OK \]').Count -eq 11) "ok=$(($lines -match '\[ OK \]').Count)"
+    $serverCall = Get-Sample "CodeGuardВызовСервера.bsl"
+    $testClientModule = { param($text) @{ Name = "CGТестКлиент"; Client = "true"; Server = "false"; Call = "false"; Text = $text } }
+    $testServerModule = @{ Name = "CGТестСервер"; Client = "false"; Server = "true"; Call = "true"; Text = $testServer }
+
+    Write-Host "Variant 'client': component on the client, lease held by the application module..."
+    $ib = New-VariantBase "client" @(
+        @{ Name = "CodeGuardКлиент"; Client = "true"; Server = "false"; Call = "false"; Text = (Get-Sample "CodeGuardКлиент.bsl") },
+        @{ Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; Text = $serverCall },
+        (& $testClientModule $clientScenario), $testServerModule) `
+        ((Get-Sample "МодульУправляемогоПриложения.bsl") + (Get-AppHook "")) @() ""
+    Invoke-Scenario "client" $ib 12 $true
+    Remove-TestCert
+
+    Write-Host "Variant 'server': component on the 1C server, lease survives server calls..."
+    $appModule = (Get-Sample "server\МодульУправляемогоПриложения.bsl").Replace("Процедура ПриНачалеРаботыСистемы()", "Процедура ПриНачалеРаботыСистемыОбразца()")
+    $ib = New-VariantBase "server" @(
+        @{ Name = "CodeGuardСервер"; Client = "false"; Server = "true"; Call = "true"; Text = (Get-Sample "server\CodeGuardСервер.bsl") },
+        @{ Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; Text = $serverCall },
+        (& $testClientModule $serverScenario), $testServerModule) `
+        ($appModule + (Get-AppHook "ПриНачалеРаботыСистемыОбразца();")) @("АрендаCodeGuard", "ПродуктCodeGuard", "ФайлПродуктаCodeGuard") (Get-Sample "server\МодульСеанса.bsl")
+    Invoke-Scenario "server" $ib 12 $false
 }
 finally {
     if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
@@ -269,5 +405,5 @@ finally {
 
 Write-Host ""
 if ($fail -gt 0) { Write-Host "$fail check(s) failed" -ForegroundColor Red; exit 1 }
-Write-Host "1C sample (thin client) OK" -ForegroundColor Green
+Write-Host "1C samples (thin client: client and server variants) OK" -ForegroundColor Green
 exit 0
