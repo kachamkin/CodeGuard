@@ -1,5 +1,6 @@
 ﻿# Проверка образца samples\1c в ТОНКОМ клиенте (режим синхронных вызовов «Не использовать»), два варианта:
-#   client — компонента на клиенте, аренда у объекта в модуле приложения (samples\1c\*.bsl);
+#   client — компонента на клиенте, аренда у объекта в модуле приложения (samples\1c\*.bsl); базу создаёт
+#            samples\1c\deploy.ps1, сценарий начинается с формы активации первого запуска;
 #   server — компонента на сервере 1С, аренда переживает серверный вызов: идентификатор в параметре сеанса,
 #            продление и освобождение новым объектом через ПодхватитьАренду (samples\1c\server\*.bsl);
 #   hybrid — продукт на сервере 1С, аренду подхватывает, продлевает и при выходе возвращает клиент
@@ -64,13 +65,30 @@ function Write-Object([string]$path, [string]$body) {
 $stringType = "<v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>{0}</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers>"
 
 # Собирает конфигурацию варианта и загружает её в новую базу. Возвращает путь к базе.
-function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, [string[]]$sessionParameters, [string]$sessionModule) {
+# -Deploy: базу создаёт samples\1c\deploy.ps1 (все объекты образца, как для рабочей базы), тест добавляет к ней
+# свои модули и перехват запуска; $appModule — только добавка к модулю приложения образца.
+function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, [string[]]$sessionParameters, [string]$sessionModule, [switch]$Deploy) {
     $dir = Join-Path $out $name
     $ib = Join-Path $dir "ib"
     $cfg = Join-Path $dir "cfg"
     New-Item -ItemType Directory -Force -Path $ib | Out-Null
-    Copy-Item $script:baseDump $cfg -Recurse
     $session = @(); $commonModules = @(); $constants = @()
+
+    if ($Deploy) {
+        Run1C $Platform @("CREATEINFOBASE", "File=`"$ib`"", "/DisableStartupDialogs") | Out-Null
+        $deployError = ""
+        try { & (Join-Path $samples "deploy.ps1") -Connection "File=`"$ib`";" -Platform $Platform -Component (Join-Path $dist "CodeGuard.zip") | Out-Null }
+        catch { $deployError = $_.Exception.Message }
+        Check "[$name] samples\1c\deploy.ps1 created the configuration (template, constants, modules, form, commands)" (-not $deployError) $deployError
+        if ($deployError) { throw "deploy.ps1 failed" }
+        Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages", "/DumpConfigToFiles", "`"$cfg`"") | Out-Null
+        # Запуск образца оставляем вызываемым из сценария, а сам запуск перехватывает тест
+        $sampleApp = [System.IO.File]::ReadAllText((Join-Path $cfg "Ext\ManagedApplicationModule.bsl"), [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+        $appModule = $sampleApp.Replace("Процедура ПриНачалеРаботыСистемы()", "Процедура ПриНачалеРаботыСистемыОбразца()") + $appModule
+    }
+    else {
+        Copy-Item $script:baseDump $cfg -Recurse
+    }
 
     foreach ($p in $sessionParameters) {
         Write-Object (Join-Path $cfg "SessionParameters\$p.xml") ("<SessionParameter uuid=`"$([guid]::NewGuid())`"><Properties><Name>$p</Name><Synonym/><Comment/>" +
@@ -78,9 +96,12 @@ function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, 
         $session += "<SessionParameter>$p</SessionParameter>"
     }
 
-    Write-Object (Join-Path $cfg "CommonTemplates\CodeGuard.xml") "<CommonTemplate uuid=`"$([guid]::NewGuid())`"><Properties><Name>CodeGuard</Name><Synonym/><Comment/><TemplateType>AddIn</TemplateType></Properties></CommonTemplate>"
-    New-Item -ItemType Directory -Force -Path (Join-Path $cfg "CommonTemplates\CodeGuard\Ext") | Out-Null
-    Copy-Item (Join-Path $dist "CodeGuard.zip") (Join-Path $cfg "CommonTemplates\CodeGuard\Ext\Template.bin")
+    if (-not $Deploy) {
+        Write-Object (Join-Path $cfg "CommonTemplates\CodeGuard.xml") "<CommonTemplate uuid=`"$([guid]::NewGuid())`"><Properties><Name>CodeGuard</Name><Synonym/><Comment/><TemplateType>AddIn</TemplateType></Properties></CommonTemplate>"
+        New-Item -ItemType Directory -Force -Path (Join-Path $cfg "CommonTemplates\CodeGuard\Ext") | Out-Null
+        Copy-Item (Join-Path $dist "CodeGuard.zip") (Join-Path $cfg "CommonTemplates\CodeGuard\Ext\Template.bin")
+        $commonModules += "<CommonTemplate>CodeGuard</CommonTemplate>"
+    }
 
     foreach ($m in $modules) {
         $flags = "<Global>false</Global><ClientManagedApplication>$($m.Client)</ClientManagedApplication><Server>$($m.Server)</Server>" +
@@ -91,8 +112,9 @@ function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, 
         $commonModules += "<CommonModule>$($m.Name)</CommonModule>"
     }
 
-    foreach ($c in @(@("АдресСервераЛицензий", ($stringType -f 100)), @("СертификатСервераЛицензий", "<v8:Type>v8:ValueStorage</v8:Type>"),
-            @("ОтпечатокКлючаЛицензии", ($stringType -f 40)))) {
+    $sampleConstants = if ($Deploy) { @() } else { @(@("АдресСервераЛицензий", ($stringType -f 100)),
+        @("СертификатСервераЛицензий", "<v8:Type>v8:ValueStorage</v8:Type>"), @("ОтпечатокКлючаЛицензии", ($stringType -f 40))) }
+    foreach ($c in $sampleConstants) {
         $types = foreach ($t in @(@("ConstantManager", "Manager"), @("ConstantValueManager", "ValueManager"), @("ConstantValueKey", "ValueKey"))) {
             "<xr:GeneratedType name=`"$($t[0]).$($c[0])`" category=`"$($t[1])`"><xr:TypeId>$([guid]::NewGuid())</xr:TypeId><xr:ValueId>$([guid]::NewGuid())</xr:ValueId></xr:GeneratedType>"
         }
@@ -107,11 +129,11 @@ function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, 
     $configPath = Join-Path $cfg "Configuration.xml"
     $configXml = [System.IO.File]::ReadAllText($configPath, [System.Text.Encoding]::UTF8)
     $configXml = $configXml.Replace("<Language>Русский</Language>", "<Language>Русский</Language>" +
-        (($session + "<CommonTemplate>CodeGuard</CommonTemplate>" + $commonModules + $constants) -join ""))
+        (($session + $commonModules + $constants) -join ""))
     [System.IO.File]::WriteAllText($configPath, $configXml, $utf8Bom)
     Remove-Item (Join-Path $cfg "ConfigDumpInfo.xml") -ErrorAction SilentlyContinue
 
-    Run1C $Platform @("CREATEINFOBASE", "File=`"$ib`"", "/DisableStartupDialogs") | Out-Null
+    if (-not $Deploy) { Run1C $Platform @("CREATEINFOBASE", "File=`"$ib`"", "/DisableStartupDialogs") | Out-Null }
     $loadLog = Join-Path $dir "load.log"
     $code = Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages",
         "/LoadConfigFromFiles", "`"$cfg`"", "/UpdateDBCfg", "/Out", "`"$loadLog`"") 600
@@ -175,6 +197,17 @@ $testServer = @'
 
 Функция Отпечаток() Экспорт
 	Возврат Константы.ОтпечатокКлючаЛицензии.Получить();
+КонецФункции
+
+Процедура УстановитьОтпечаток(Знач Отпечаток) Экспорт
+	Константы.ОтпечатокКлючаЛицензии.Установить(Отпечаток);
+КонецПроцедуры
+
+// Сохранены ли в константах адрес, сертификат сервера (как в файле) и отпечаток ключа
+Функция НастройкиСохранены(Знач Адрес, Знач ФайлСертификата) Экспорт
+	Сертификат = Константы.СертификатСервераЛицензий.Получить().Получить();
+	Возврат Константы.АдресСервераЛицензий.Получить() = Адрес И ЗначениеЗаполнено(Константы.ОтпечатокКлючаЛицензии.Получить())
+		И Сертификат <> Неопределено И Base64Строка(Сертификат) = Base64Строка(Новый ДвоичныеДанные(ФайлСертификата));
 КонецФункции
 
 // Обработка, подключённая по имени (все варианты: продукт подключается без файла)
@@ -288,6 +321,35 @@ $clientScenario = @'
 	Части = СтрРазделить(Строка, ";");
 	Лог = Части[3];
 	Попытка
+		// Первый запуск базы: лицензирование не настроено — запуск открывает форму активации
+		Ждать CodeGuardКлиент.ПриНачалеРаботыАсинх();
+		Форма = ОткрытаяФормаАктивации();
+		Отметить(Лог, Форма <> Неопределено, "first run: startup opens the activation form");
+		Если Форма <> Неопределено Тогда
+			// Ввод как у администратора: адрес, server.cer, PFX и пароль — и «Активировать»
+			Форма.СерверЛицензий = Части[1];
+			Форма.ФайлСертификатаСервера = Части[2];
+			Форма.ФайлКлюча = Части[4];
+			Форма.Пароль = Части[5];
+			Активировано = Ждать Форма.АктивироватьАсинх();
+			Отметить(Лог, Активировано, "activation from the form");
+			Отметить(Лог, Не Форма.Открыта(), "the form closes after activation");
+		КонецЕсли;
+		Отметить(Лог, CodeGuardКлиент.ЛицензияДействует() И ПродуктCodeGuard <> Неопределено, "the form took the session license right away");
+		Отметить(Лог, CGТестСервер.НастройкиСохранены(Части[1], Части[2]), "address, server certificate and thumbprint saved");
+		Описание = CodeGuardВызовСервера.ОписаниеСертификата();
+		Отметить(Лог, СтрНайти(Описание, "отпечаток") > 0, "stored server certificate described: " + Описание);
+
+		// Первый запуск на рабочем месте без ключа (в хранилище нет сертификата с этим отпечатком) — снова форма
+		CodeGuardКлиент.ОсвободитьЛицензию();
+		CGТестСервер.УстановитьОтпечаток("00000000000000000000000000000000000000AA");
+		Ждать CodeGuardКлиент.ПриНачалеРаботыАсинх();
+		Форма = ОткрытаяФормаАктивации();
+		Отметить(Лог, Форма <> Неопределено, "workstation without the key: startup opens the activation form");
+		Если Форма <> Неопределено Тогда
+			Форма.Закрыть();
+		КонецЕсли;
+
 		CGТестСервер.Настроить(Части[1], Части[2]);
 
 		Успешно = Ждать CodeGuardКлиент.АктивироватьАсинх(Части[4], Части[5], "Secret");
@@ -324,6 +386,18 @@ $clientScenario = @'
 	ЗавершитьРаботуСистемы(Истина); // как обычный выход: вызываются ПередЗавершением и ПриЗавершении
 
 КонецПроцедуры
+
+// Открытая форма активации лицензии (её открывает запуск образца), Неопределено — не открыта
+Функция ОткрытаяФормаАктивации()
+	Для Каждого Окно Из ПолучитьОкна() Цикл
+		Для Каждого Форма Из Окно.Содержимое Цикл
+			Если Форма.ИмяФормы = "ОбщаяФорма.АктивацияЛицензииCodeGuard" И Форма.Открыта() Тогда
+				Возврат Форма;
+			КонецЕсли;
+		КонецЦикла;
+	КонецЦикла;
+	Возврат Неопределено;
+КонецФункции
 '@ + $mark
 
 $serverScenario = @'
@@ -439,13 +513,14 @@ try {
     $testClientModule = { param($text) @{ Name = "CGТестКлиент"; Client = "true"; Server = "false"; Call = "false"; Text = $text } }
     $testServerModule = @{ Name = "CGТестСервер"; Client = "false"; Server = "true"; Call = "true"; Text = $testServer }
 
-    Write-Host "Variant 'client': component on the client, lease held by the application module..."
-    $ib = New-VariantBase "client" @(
-        @{ Name = "CodeGuardКлиент"; Client = "true"; Server = "false"; Call = "false"; Text = (Get-Sample "CodeGuardКлиент.bsl") },
-        @{ Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; Text = $serverCall },
-        (& $testClientModule $clientScenario), $testServerModule) `
-        ((Get-Sample "МодульУправляемогоПриложения.bsl") + (Get-AppHook "")) @() ""
-    Invoke-Scenario "client" $ib 12 $true
+    Write-Host "Variant 'client': base created by samples\1c\deploy.ps1, component on the client, first-run activation form..."
+    $ib = New-VariantBase "client" @((& $testClientModule $clientScenario), $testServerModule) (Get-AppHook "") @() "" -Deploy
+    Invoke-Scenario "client" $ib 19 $true
+    # Конфигурацию с чужими объектами (здесь — тестовые модули) скрипт развёртывания не меняет
+    $refused = $false
+    try { & (Join-Path $samples "deploy.ps1") -Connection "File=`"$ib`";" -Platform $Platform -Component (Join-Path $dist "CodeGuard.zip") | Out-Null }
+    catch { $refused = $_.Exception.Message -match "другие объекты" }
+    Check "[client] deploy.ps1 refuses a configuration with other objects" $refused
     Remove-TestCert
 
     Write-Host "Variant 'server': component on the 1C server, lease survives server calls..."
