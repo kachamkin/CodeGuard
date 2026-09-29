@@ -1,27 +1,39 @@
 ﻿<#
 .SYNOPSIS
-    Создаёт в пустой информационной базе 1С всё для лицензирования CodeGuard с компонентой на клиенте.
+    Создаёт в пустой информационной базе 1С всё для лицензирования CodeGuard: вариант «компонента на клиенте»
+    или гибридный (продукт на сервере 1С, аренда на клиенте).
 
 .DESCRIPTION
     Выгружает конфигурацию базы в файлы, добавляет объекты образца samples\1c и загружает обратно с обновлением
     конфигурации базы данных:
       - общий макет CodeGuard — внешняя компонента (dist\CodeGuard.zip);
       - константы АдресСервераЛицензий, СертификатСервераЛицензий, ОтпечатокКлючаЛицензии;
-      - общие модули CodeGuardКлиент (клиент) и CodeGuardВызовСервера (сервер, вызов сервера);
-      - общая форма АктивацияЛицензииCodeGuard — открывается сама при первом запуске;
+      - общие модули: CodeGuardВызовСервера (сервер, вызов сервера) и
+          client — CodeGuardКлиент (клиент);
+          hybrid — CodeGuardГибридКлиент (клиент), CodeGuardСервер (сервер, вызов сервера);
+      - hybrid: параметры сеанса АрендаCodeGuard, ПродуктCodeGuard, ИмяОбработкиCodeGuard и модуль сеанса;
+      - общая форма АктивацияЛицензииCodeGuard — открывается сама при первом запуске (в гибридном варианте —
+        и если ключа нет на сервере 1С или на рабочем месте) и ставит ключ туда, где его нет;
       - общие команды АктивироватьЛицензию и ОткрытьЗащищеннуюОбработку в подсистеме Лицензирование;
       - модуль управляемого приложения: лицензия сеанса при запуске, продление, возврат при выходе.
+    Имя продукта (-Product) подставляется в функцию ПродуктКонфигурации() клиентского модуля.
     Повторный запуск обновляет модули, форму и компоненту; объекты сохраняют свои идентификаторы, константы —
-    значения. Конфигурацию с другими объектами скрипт не меняет: база должна быть пустой или развёрнутой им же.
+    значения. Конфигурацию с другими объектами скрипт не меняет: база должна быть пустой или развёрнутой им же
+    (тем же вариантом).
 
 .EXAMPLE
     .\deploy.ps1 -Connection 'Srvr="localhost";Ref="lic_client";'
+
+.EXAMPLE
+    .\deploy.ps1 -Connection 'Srvr="localhost";Ref="lic_hybrid";' -Variant hybrid -Product ProtectedMethods
 
 .EXAMPLE
     .\deploy.ps1 -Connection 'File="C:\Bases\LicTest";' -Component ..\..\test\samples\out\dist\CodeGuard.zip
 #>
 param(
     [Parameter(Mandatory)][string]$Connection,   # строка соединения с базой: Srvr=…;Ref=… или File=…
+    [ValidateSet("client", "hybrid")][string]$Variant = "client",   # client — компонента на клиенте; hybrid — продукт на сервере 1С
+    [string]$Product = "Secret",                  # продукт на сервере лицензий: имя файла .cgp без расширения
     [string]$Platform = "C:\Program Files\1cv8\8.3.27.2214\bin\1cv8.exe",   # версия — как у сервера 1С
     [string]$Component                            # CodeGuard.zip; по умолчанию dist\CodeGuard.zip
 )
@@ -31,7 +43,11 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $Component) { $Component = Join-Path $root "dist\CodeGuard.zip" }
 if (-not (Test-Path $Component)) { throw "Нет $Component — соберите компоненту: dotnet publish CodeGuard.csproj -c Release" }
 if (-not (Test-Path $Platform)) { throw "Не найдена платформа 1С: $Platform" }
+if ($Product -notmatch '^[\p{L}\p{Nd}._-]{1,128}$' -or $Product.Trim('.') -eq '') { throw "Недопустимое имя продукта: $Product" }
 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+$hybrid = $Variant -eq "hybrid"
+$dir = if ($hybrid) { "hybrid\" } else { "" }   # модули, у которых в гибридном варианте своя версия
+$clientModule = if ($hybrid) { "CodeGuardГибридКлиент" } else { "CodeGuardКлиент" }
 
 # Srvr="host";Ref="base"  →  /S host\base;  File="path"  →  /F path
 function Get-IbArguments([string]$text) {
@@ -70,6 +86,13 @@ function Write-Bom([string]$path, [string]$text) {
 
 function Get-Synonym([string]$text) { return "<Synonym><v8:item><v8:lang>ru</v8:lang><v8:content>$text</v8:content></v8:item></Synonym>" }
 
+# Продукт конфигурации — в функцию ПродуктКонфигурации() клиентского модуля
+function Set-Product([string]$text) {
+    $pattern = '(Функция ПродуктКонфигурации\(\) Экспорт\s*Возврат ")[^"]*(";)'
+    if ($text -notmatch $pattern) { throw "В модуле $clientModule нет функции ПродуктКонфигурации()" }
+    return [regex]::Replace($text, $pattern, "`${1}$Product`${2}")
+}
+
 # Описание объекта. Уже существующий объект (повторное развёртывание) сохраняет свой uuid: по нему база
 # связывает объект с данными, новый uuid означал бы удаление объекта и создание другого.
 function Write-Object([string]$folder, [string]$name, [scriptblock]$body) {
@@ -84,20 +107,25 @@ function Write-Object([string]$folder, [string]$name, [scriptblock]$body) {
 $stringType = "<v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>{0}</v8:Length><v8:AllowedLength>Variable</v8:AllowedLength></v8:StringQualifiers>"
 
 # Объекты образца в порядке типов выгрузки конфигурации
-$objects = @(
-    @{ Type = "Subsystem"; Name = "Лицензирование" },
-    @{ Type = "CommonTemplate"; Name = "CodeGuard" },
-    @{ Type = "CommonModule"; Name = "CodeGuardКлиент"; Client = "true"; Server = "false"; Call = "false"; File = "CodeGuardКлиент.bsl" },
-    @{ Type = "CommonModule"; Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; File = "CodeGuardВызовСервера.bsl" },
-    @{ Type = "CommonCommand"; Name = "АктивироватьЛицензию"; Synonym = "Активация лицензии"; File = "КомандаАктивироватьЛицензию.bsl"
-        ToolTip = "Настройка сервера лицензий и активация ключа на этом рабочем месте" },
-    @{ Type = "CommonCommand"; Name = "ОткрытьЗащищеннуюОбработку"; Synonym = "Защищённая обработка"; File = "КомандаОткрытьЗащищеннуюОбработку.bsl"
-        ToolTip = "Открыть продукт, полученный у сервера лицензий" },
-    @{ Type = "Constant"; Name = "АдресСервераЛицензий"; Synonym = "Адрес сервера лицензий"; Value = ($stringType -f 100) },
-    @{ Type = "Constant"; Name = "СертификатСервераЛицензий"; Synonym = "Сертификат сервера лицензий"; Value = "<v8:Type>v8:ValueStorage</v8:Type>" },
-    @{ Type = "Constant"; Name = "ОтпечатокКлючаЛицензии"; Synonym = "Отпечаток ключа лицензии"; Value = ($stringType -f 40) },
-    @{ Type = "CommonForm"; Name = "АктивацияЛицензииCodeGuard"; Synonym = "Активация лицензии" }
-)
+$objects = New-Object System.Collections.Generic.List[hashtable]
+$objects.Add(@{ Type = "Subsystem"; Name = "Лицензирование" })
+if ($hybrid) {
+    foreach ($name in @("АрендаCodeGuard", "ПродуктCodeGuard", "ИмяОбработкиCodeGuard")) { $objects.Add(@{ Type = "SessionParameter"; Name = $name }) }
+}
+$objects.Add(@{ Type = "CommonTemplate"; Name = "CodeGuard" })
+$objects.Add(@{ Type = "CommonModule"; Name = $clientModule; Client = "true"; Server = "false"; Call = "false"; File = "$dir$clientModule.bsl" })
+$objects.Add(@{ Type = "CommonModule"; Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; File = "CodeGuardВызовСервера.bsl" })
+if ($hybrid) {
+    $objects.Add(@{ Type = "CommonModule"; Name = "CodeGuardСервер"; Client = "false"; Server = "true"; Call = "true"; File = "server\CodeGuardСервер.bsl" })
+}
+$objects.Add(@{ Type = "CommonCommand"; Name = "АктивироватьЛицензию"; Synonym = "Активация лицензии"; File = "$($dir)КомандаАктивироватьЛицензию.bsl"
+    ToolTip = "Настройка сервера лицензий и активация ключа" })
+$objects.Add(@{ Type = "CommonCommand"; Name = "ОткрытьЗащищеннуюОбработку"; Synonym = "Защищённая обработка"; File = "$($dir)КомандаОткрытьЗащищеннуюОбработку.bsl"
+    ToolTip = "Открыть продукт, полученный у сервера лицензий" })
+$objects.Add(@{ Type = "Constant"; Name = "АдресСервераЛицензий"; Synonym = "Адрес сервера лицензий"; Value = ($stringType -f 100) })
+$objects.Add(@{ Type = "Constant"; Name = "СертификатСервераЛицензий"; Synonym = "Сертификат сервера лицензий"; Value = "<v8:Type>v8:ValueStorage</v8:Type>" })
+$objects.Add(@{ Type = "Constant"; Name = "ОтпечатокКлючаЛицензии"; Synonym = "Отпечаток ключа лицензии"; Value = ($stringType -f 40) })
+$objects.Add(@{ Type = "CommonForm"; Name = "АктивацияЛицензииCodeGuard"; Synonym = "Активация лицензии" })
 $ours = @($objects | ForEach-Object { "$($_.Type).$($_.Name)" })
 
 New-Item -ItemType Directory -Force -Path $work | Out-Null
@@ -111,14 +139,19 @@ try {
     $existing = @([regex]::Matches($children.Groups[1].Value, '<(\w+)>([^<]+)</\1>') | ForEach-Object { "$($_.Groups[1].Value).$($_.Groups[2].Value)" })
     $foreign = @($existing | Where-Object { $_ -notlike "Language.*" -and $ours -notcontains $_ })
     if ($foreign.Count -gt 0) {
-        throw "В конфигурации базы есть другие объекты ($($foreign -join ', ')) — скрипт рассчитан на пустую базу. Добавьте объекты вручную по samples\1c\README.md."
+        throw "В конфигурации базы есть другие объекты ($($foreign -join ', ')) — скрипт рассчитан на пустую базу (или развёрнутую им же вариантом $Variant). Добавьте объекты вручную по samples\1c\README.md."
     }
     $appModulePath = Join-Path $cfg "Ext\ManagedApplicationModule.bsl"
     if ((Test-Path $appModulePath) -and ([System.IO.File]::ReadAllText($appModulePath).Trim().Length -gt 0) -and
         -not ([System.IO.File]::ReadAllText($appModulePath) -match "ЗащитаCodeGuard")) {
         throw "В базе уже есть свой модуль управляемого приложения — добавьте в него фрагмент МодульУправляемогоПриложения.bsl вручную."
     }
-    Write-Host ($(if ($existing.Count -gt 1) { "Обновление объектов CodeGuard..." } else { "Добавление объектов CodeGuard в пустую конфигурацию..." }))
+    $sessionModulePath = Join-Path $cfg "Ext\SessionModule.bsl"
+    if ($hybrid -and (Test-Path $sessionModulePath) -and ([System.IO.File]::ReadAllText($sessionModulePath).Trim().Length -gt 0) -and
+        -not ([System.IO.File]::ReadAllText($sessionModulePath) -match "АрендаCodeGuard")) {
+        throw "В базе уже есть свой модуль сеанса — добавьте в него фрагмент server\МодульСеанса.bsl вручную."
+    }
+    Write-Host ($(if ($existing.Count -gt 1) { "Обновление объектов CodeGuard ($Variant)..." } else { "Добавление объектов CodeGuard ($Variant) в пустую конфигурацию..." }))
 
     foreach ($o in $objects) {
         switch ($o.Type) {
@@ -129,6 +162,10 @@ try {
                     (Get-Synonym "Лицензирование") + "<Comment/><IncludeHelpInContents>true</IncludeHelpInContents>" +
                     "<IncludeInCommandInterface>true</IncludeInCommandInterface><UseOneCommand>false</UseOneCommand><Explanation/><Picture/>" +
                     "<Content>$content</Content></Properties><ChildObjects/></Subsystem>" }
+            }
+            "SessionParameter" {
+                Write-Object "SessionParameters" $o.Name { param($uuid) "<SessionParameter uuid=`"$uuid`"><Properties><Name>$($o.Name)</Name>" +
+                    "<Synonym/><Comment/><Type>$($stringType -f 0)</Type></Properties></SessionParameter>" }
             }
             "CommonTemplate" {
                 Write-Object "CommonTemplates" $o.Name { param($uuid) "<CommonTemplate uuid=`"$uuid`"><Properties><Name>$($o.Name)</Name>" +
@@ -142,7 +179,9 @@ try {
                     "<ExternalConnection>false</ExternalConnection><ClientOrdinaryApplication>$($o.Client)</ClientOrdinaryApplication>" +
                     "<ServerCall>$($o.Call)</ServerCall><Privileged>false</Privileged><ReturnValuesReuse>DontUse</ReturnValuesReuse>" +
                     "</Properties></CommonModule>" }
-                Write-Bom (Join-Path $cfg "CommonModules\$($o.Name)\Ext\Module.bsl") (Get-Sample $o.File)
+                $text = Get-Sample $o.File
+                if ($o.Name -eq $clientModule) { $text = Set-Product $text }
+                Write-Bom (Join-Path $cfg "CommonModules\$($o.Name)\Ext\Module.bsl") $text
             }
             "CommonCommand" {
                 Write-Object "CommonCommands" $o.Name { param($uuid) "<CommonCommand uuid=`"$uuid`"><Properties><Name>$($o.Name)</Name>" +
@@ -171,11 +210,12 @@ try {
                 $formatVersion = ([regex]::Match($script:header, '<MetaDataObject [^>]*version="([\d.]+)"')).Groups[1].Value
                 if ($formatVersion) { $form = [regex]::Replace($form, '(<Form [^>]*version=")[\d.]+(")', "`${1}$formatVersion`${2}") }
                 Write-Bom (Join-Path $cfg "CommonForms\$($o.Name)\Ext\Form.xml") $form
-                Write-Bom (Join-Path $cfg "CommonForms\$($o.Name)\Ext\Form\Module.bsl") (Get-Sample "ФормаАктивацииЛицензии.bsl")
+                Write-Bom (Join-Path $cfg "CommonForms\$($o.Name)\Ext\Form\Module.bsl") (Get-Sample "$($dir)ФормаАктивацииЛицензии.bsl")
             }
         }
     }
-    Write-Bom $appModulePath (Get-Sample "МодульУправляемогоПриложения.bsl")
+    Write-Bom $appModulePath (Get-Sample "$($dir)МодульУправляемогоПриложения.bsl")
+    if ($hybrid) { Write-Bom $sessionModulePath (Get-Sample "server\МодульСеанса.bsl") }
 
     # Состав конфигурации: языки базы и объекты образца
     $languages = ($existing | Where-Object { $_ -like "Language.*" } | ForEach-Object { "<Language>$($_.Substring(9))</Language>" }) -join ""
@@ -192,5 +232,9 @@ finally {
 }
 
 Write-Host ""
-Write-Host "Готово. При первом запуске (1cv8c) откроется форма «Активация лицензии»: адрес и server.cer сервера лицензий," -ForegroundColor Green
-Write-Host "файл ключа (PFX) и пароль. Продукт конфигурации — CodeGuardКлиент.ПродуктКонфигурации()." -ForegroundColor Green
+Write-Host "Готово: вариант $Variant, продукт $Product ($clientModule.ПродуктКонфигурации())." -ForegroundColor Green
+Write-Host "При первом запуске (1cv8c) откроется форма «Активация лицензии»: адрес и server.cer сервера лицензий, файл ключа (PFX) и пароль." -ForegroundColor Green
+if ($hybrid) {
+    Write-Host "Ключ ставится на сервер 1С и на рабочее место. PFX и пароль идут на сервер 1С по соединению клиента с кластером," -ForegroundColor Yellow
+    Write-Host "которое по умолчанию не шифруется: первую активацию делайте с клиента на машине сервера 1С." -ForegroundColor Yellow
+}

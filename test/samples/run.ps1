@@ -4,7 +4,8 @@
 #   server — компонента на сервере 1С, аренда переживает серверный вызов: идентификатор в параметре сеанса,
 #            продление и освобождение новым объектом через ПодхватитьАренду (samples\1c\server\*.bsl);
 #   hybrid — продукт на сервере 1С, аренду подхватывает, продлевает и при выходе возвращает клиент
-#            (samples\1c\hybrid\*.bsl + серверная часть из samples\1c\server).
+#            (samples\1c\hybrid\*.bsl + серверная часть из samples\1c\server); базу создаёт
+#            samples\1c\deploy.ps1 -Variant hybrid, сценарий начинается с формы активации первого запуска.
 # Для каждого варианта из XML собирается конфигурация с модулями образца как есть (константы, общий макет
 # с CodeGuard.zip, параметры сеанса), выполняется синтаксический контроль, и в 1cv8c.exe проходит сценарий
 # против консольного сервера лицензий с лимитом 1 подключение. Сертификат, который ставит активация,
@@ -67,7 +68,8 @@ $stringType = "<v8:Type>xs:string</v8:Type><v8:StringQualifiers><v8:Length>{0}</
 # Собирает конфигурацию варианта и загружает её в новую базу. Возвращает путь к базе.
 # -Deploy: базу создаёт samples\1c\deploy.ps1 (все объекты образца, как для рабочей базы), тест добавляет к ней
 # свои модули и перехват запуска; $appModule — только добавка к модулю приложения образца.
-function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, [string[]]$sessionParameters, [string]$sessionModule, [switch]$Deploy) {
+function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, [string[]]$sessionParameters, [string]$sessionModule,
+    [switch]$Deploy, [string]$DeployVariant = "client") {
     $dir = Join-Path $out $name
     $ib = Join-Path $dir "ib"
     $cfg = Join-Path $dir "cfg"
@@ -77,9 +79,9 @@ function New-VariantBase([string]$name, [object[]]$modules, [string]$appModule, 
     if ($Deploy) {
         Run1C $Platform @("CREATEINFOBASE", "File=`"$ib`"", "/DisableStartupDialogs") | Out-Null
         $deployError = ""
-        try { & (Join-Path $samples "deploy.ps1") -Connection "File=`"$ib`";" -Platform $Platform -Component (Join-Path $dist "CodeGuard.zip") | Out-Null }
+        try { & (Join-Path $samples "deploy.ps1") -Connection "File=`"$ib`";" -Variant $DeployVariant -Platform $Platform -Component (Join-Path $dist "CodeGuard.zip") | Out-Null }
         catch { $deployError = $_.Exception.Message }
-        Check "[$name] samples\1c\deploy.ps1 created the configuration (template, constants, modules, form, commands)" (-not $deployError) $deployError
+        Check "[$name] samples\1c\deploy.ps1 -Variant $DeployVariant created the configuration (template, constants, modules, form, commands)" (-not $deployError) $deployError
         if ($deployError) { throw "deploy.ps1 failed" }
         Run1C $Platform @("DESIGNER", "/F", "`"$ib`"", "/DisableStartupDialogs", "/DisableStartupMessages", "/DumpConfigToFiles", "`"$cfg`"") | Out-Null
         # Запуск образца оставляем вызываемым из сценария, а сам запуск перехватывает тест
@@ -294,22 +296,52 @@ $testServerSession = @'
 КонецПроцедуры
 '@
 
+$mark = @'
+
+Процедура Отметить(Лог, Условие, Текст)
+	CGТестСервер.Записать(Лог, ?(Условие, "[ OK ] ", "[FAIL] ") + Текст);
+КонецПроцедуры
+'@
+
+$findForm = @'
+
+// Открытая форма активации лицензии (её открывает запуск образца), Неопределено — не открыта
+Функция ОткрытаяФормаАктивации()
+	Для Каждого Окно Из ПолучитьОкна() Цикл
+		Для Каждого Форма Из Окно.Содержимое Цикл
+			Если Форма.ИмяФормы = "ОбщаяФорма.АктивацияЛицензииCodeGuard" И Форма.Открыта() Тогда
+				Возврат Форма;
+			КонецЕсли;
+		КонецЦикла;
+	КонецЦикла;
+	Возврат Неопределено;
+КонецФункции
+'@
+
 $hybridScenario = @'
 Асинх Процедура ВыполнитьАсинх(Знач Строка) Экспорт
 
 	Части = СтрРазделить(Строка, ";");
 	Лог = Части[3];
 	Попытка
-		CGТестСервер.Настроить(Части[1], Части[2]);
-		CodeGuardСервер.АктивироватьСервер(Новый ДвоичныеДанные(Части[4]), Части[5], "Secret");
-		Отметить(Лог, ЗначениеЗаполнено(CGТестСервер.Отпечаток()), "server activation installs and verifies the key");
-		Успешно = Ждать CodeGuardГибридКлиент.АктивироватьРабочееМестоАсинх(Части[4], Части[5], "Secret");
-		Отметить(Лог, Успешно, "workstation activation with the same licensee key");
-
-		Начато = Ждать CodeGuardГибридКлиент.НачатьАсинх("Secret");
-		Отметить(Лог, Начато, "1C server got the product, the client picked up the lease");
+		// Первый запуск базы: лицензирование не настроено — запуск открывает форму активации
+		Ждать CodeGuardГибридКлиент.ПриНачалеРаботыАсинх();
+		Форма = ОткрытаяФормаАктивации();
+		Отметить(Лог, Форма <> Неопределено И Форма.РежимАктивации = "Полная",
+			"first run: startup opens the activation form for the 1C server and the workstation");
+		Если Форма <> Неопределено Тогда
+			// Ввод как у администратора: адрес, server.cer, PFX и пароль — и «Активировать»
+			Форма.СерверЛицензий = Части[1];
+			Форма.ФайлСертификатаСервера = Части[2];
+			Форма.ФайлКлюча = Части[4];
+			Форма.Пароль = Части[5];
+			Активировано = Ждать Форма.АктивироватьАсинх();
+			Отметить(Лог, Активировано, "activation from the form: key installed on the 1C server and on the workstation");
+			Отметить(Лог, Не Форма.Открыта(), "the form closes after activation");
+		КонецЕсли;
+		Отметить(Лог, CGТестСервер.НастройкиСохранены(Части[1], Части[2]), "address, server certificate and thumbprint saved");
 		Отметить(Лог, CodeGuardГибридКлиент.ЛицензияДействует() И ЗащитаCodeGuard.ИдентификаторАренды = CGТестСервер.АрендаСеанса(),
-			"client holds the session lease");
+			"the form took the session license: the 1C server got the product, the client holds the lease");
 		Отметить(Лог, CGТестСервер.Контрольная(CodeGuardСервер.ПолучитьПродукт("Secret"), 2) = 30,
 			"processor connected on the 1C server works");
 		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0, "one lease for the session (limit 1 taken)");
@@ -328,6 +360,26 @@ $hybridScenario = @'
 			И ЗащитаCodeGuard.ИдентификаторАренды = CGТестСервер.АрендаСеанса(), "lost lease re-acquired through the 1C server");
 		Отметить(Лог, CGТестСервер.Контрольная(CodeGuardСервер.ПолучитьПродукт("Secret"), 2) = 30, "product available again");
 		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0, "still one lease after re-acquire");
+
+		// Ключа нет на сервере 1С (сервер 1С перенесли, сменили учётную запись службы): запуск открывает форму в
+		// режиме «Сервер». В файловой базе сервер 1С и клиент — один пользователь Windows и одно хранилище, поэтому
+		// «нет ключа» моделируется отпечатком, которого нет нигде: первым его не находит сервер 1С
+		CodeGuardГибридКлиент.ОсвободитьЛицензию();
+		CodeGuardСервер.ОсвободитьАренду();
+		Отпечаток = CGТестСервер.Отпечаток();
+		CGТестСервер.УстановитьОтпечаток("00000000000000000000000000000000000000AA");
+		Ждать CodeGuardГибридКлиент.ПриНачалеРаботыАсинх();
+		Форма = ОткрытаяФормаАктивации();
+		Отметить(Лог, Форма <> Неопределено И Форма.РежимАктивации = "Сервер",
+			"no key on the 1C server: startup opens the activation form for the 1C server");
+		Если Форма <> Неопределено Тогда
+			Форма.Закрыть();
+		КонецЕсли;
+		CGТестСервер.УстановитьОтпечаток(Отпечаток);
+
+		// Выходим с удерживаемой арендой: её вернёт ПриЗавершении (проверяет run.ps1 после выхода)
+		Имя = Ждать CodeGuardГибридКлиент.ПриНачалеРаботыАсинх();
+		Отметить(Лог, Имя <> Неопределено И CodeGuardГибридКлиент.ЛицензияДействует(), "license taken again at startup before exit");
 	Исключение
 		CGТестСервер.Записать(Лог, "[FAIL] EXCEPTION: " + ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
 	КонецПопытки;
@@ -335,19 +387,7 @@ $hybridScenario = @'
 	ЗавершитьРаботуСистемы(Истина); // ПриЗавершении возвращает аренду вызовом компоненты на клиенте
 
 КонецПроцедуры
-'@ + "`r`n" + @'
-
-Процедура Отметить(Лог, Условие, Текст)
-	CGТестСервер.Записать(Лог, ?(Условие, "[ OK ] ", "[FAIL] ") + Текст);
-КонецПроцедуры
-'@
-
-$mark = @'
-
-Процедура Отметить(Лог, Условие, Текст)
-	CGТестСервер.Записать(Лог, ?(Условие, "[ OK ] ", "[FAIL] ") + Текст);
-КонецПроцедуры
-'@
+'@ + $mark + $findForm
 
 # Параметры приходят через /C "cgtest;адрес;server.cer;лог;pfx;пароль"
 $clientScenario = @'
@@ -437,19 +477,7 @@ $clientScenario = @'
 	ЗавершитьРаботуСистемы(Истина); // как обычный выход: вызываются ПередЗавершением и ПриЗавершении
 
 КонецПроцедуры
-
-// Открытая форма активации лицензии (её открывает запуск образца), Неопределено — не открыта
-Функция ОткрытаяФормаАктивации()
-	Для Каждого Окно Из ПолучитьОкна() Цикл
-		Для Каждого Форма Из Окно.Содержимое Цикл
-			Если Форма.ИмяФормы = "ОбщаяФорма.АктивацияЛицензииCodeGuard" И Форма.Открыта() Тогда
-				Возврат Форма;
-			КонецЕсли;
-		КонецЦикла;
-	КонецЦикла;
-	Возврат Неопределено;
-КонецФункции
-'@ + $mark
+'@ + $mark + $findForm
 
 $serverScenario = @'
 Асинх Процедура ВыполнитьАсинх(Знач Строка) Экспорт
@@ -602,14 +630,9 @@ try {
     Invoke-Scenario "server" $ib 17 $false
     Remove-TestCert
 
-    Write-Host "Variant 'hybrid': product on the 1C server, lease renewed and returned by the client..."
-    $ib = New-VariantBase "hybrid" @(
-        @{ Name = "CodeGuardСервер"; Client = "false"; Server = "true"; Call = "true"; Text = (Get-Sample "server\CodeGuardСервер.bsl") },
-        @{ Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; Text = $serverCall },
-        @{ Name = "CodeGuardГибридКлиент"; Client = "true"; Server = "false"; Call = "false"; Text = (Get-Sample "hybrid\CodeGuardГибридКлиент.bsl") },
-        (& $testClientModule $hybridScenario), $testServerSessionModule) `
-        ((Get-Sample "hybrid\МодульУправляемогоПриложения.bsl") + (Get-AppHook "")) $sessionParameters (Get-Sample "server\МодульСеанса.bsl")
-    Invoke-Scenario "hybrid" $ib 12 $true
+    Write-Host "Variant 'hybrid': base created by samples\1c\deploy.ps1 -Variant hybrid, first-run form, lease renewed and returned by the client..."
+    $ib = New-VariantBase "hybrid" @((& $testClientModule $hybridScenario), $testServerSessionModule) (Get-AppHook "") @() "" -Deploy -DeployVariant hybrid
+    Invoke-Scenario "hybrid" $ib 15 $true
 }
 finally {
     if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
