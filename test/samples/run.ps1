@@ -234,6 +234,19 @@ $testServer = @'
 	Возврат НайтиФайлы(КаталогВременныхФайлов() + "CodeGuard", "*").Количество();
 КонецФункции
 
+// Безопасный режим — так продукт подключается в клиентском варианте: можно ли там создать объект компоненты
+// (без него проверка лицензии внутри продукта невозможна). "" — можно, иначе текст ошибки
+Функция КомпонентаВБезопасномРежиме() Экспорт
+	УстановитьБезопасныйРежим(Истина);
+	Попытка
+		ПодключитьВнешнююКомпоненту("ОбщийМакет.CodeGuard", "CG", ТипВнешнейКомпоненты.Native);
+		Защита = Новый("AddIn.CG.CodeGuard");
+		Возврат "";
+	Исключение
+		Возврат КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
+	КонецПопытки;
+КонецФункции
+
 Процедура Записать(Знач Лог, Знач Текст) Экспорт
 	Запись = Новый ЗаписьТекста(Лог, КодировкаТекста.UTF8, , Истина);
 	Запись.ЗаписатьСтроку(Текст);
@@ -241,8 +254,26 @@ $testServer = @'
 КонецПроцедуры
 '@
 
-# Для вариантов с параметрами сеанса (server, hybrid)
+# Для вариантов с параметрами сеанса (server, hybrid). Сюда же как есть добавляется образец модуля объекта
+# защищённой обработки (samples\1c\server\МодульОбъектаЗащищеннойОбработки.bsl): его код выполняется так же, как в
+# продукте, — на сервере 1С в небезопасном режиме (общий тестовый продукт Secret.epf нужен и клиентскому варианту)
 $testServerSession = @'
+
+// Защищённый метод образца: результат или текст отказа проверки лицензии
+Функция ЗащищенныйРасчет(Знач Значение) Экспорт
+	Попытка
+		Возврат Рассчитать(Значение);
+	Исключение
+		Возврат КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
+	КонецПопытки;
+КонецФункции
+
+// Остаётся ли включённым привилегированный режим после проверки (защищённый метод должен работать с правами
+// пользователя)
+Функция ПривилегированныйПослеПроверки() Экспорт
+	ЛицензияCodeGuardДействует();
+	Возврат ПривилегированныйРежим();
+КонецФункции
 
 Функция АрендаСеанса() Экспорт
 	УстановитьПривилегированныйРежим(Истина);
@@ -282,6 +313,10 @@ $hybridScenario = @'
 		Отметить(Лог, CGТестСервер.Контрольная(CodeGuardСервер.ПолучитьПродукт("Secret"), 2) = 30,
 			"processor connected on the 1C server works");
 		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0, "one lease for the session (limit 1 taken)");
+		// Проверка лицензии внутри продукта на сервере 1С, когда аренду держит клиент
+		Отметить(Лог, CGТестСервер.ЗащищенныйРасчет(2) = 30, "processor self-check works with the client-held lease");
+		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0 И CodeGuardГибридКлиент.ЛицензияДействует(),
+			"processor self-check kept the client-held lease");
 		CodeGuardГибридКлиент.ПродлитьЛицензию();
 		Отметить(Лог, CodeGuardГибридКлиент.ЛицензияДействует(), "renewed on the client");
 
@@ -321,6 +356,11 @@ $clientScenario = @'
 	Части = СтрРазделить(Строка, ";");
 	Лог = Части[3];
 	Попытка
+		// Продукт здесь подключается в безопасном режиме: компонента внутри него запрещена, поэтому проверки
+		// лицензии внутри продукта в клиентском варианте нет (компонента на сервере ещё не подключалась)
+		Ошибка = CGТестСервер.КомпонентаВБезопасномРежиме();
+		Отметить(Лог, Ошибка <> "", "safe mode forbids the add-in inside the product: " + Ошибка);
+
 		// Первый запуск базы: лицензирование не настроено — запуск открывает форму активации
 		Ждать CodeGuardКлиент.ПриНачалеРаботыАсинх();
 		Форма = ОткрытаяФормаАктивации();
@@ -433,8 +473,23 @@ $serverScenario = @'
 		Отметить(Лог, CodeGuardСервер.ПолучитьПродукт("Secret") = Имя, "second call returns the same processor");
 		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0, "still one lease for the session");
 
+		// Проверка лицензии внутри продукта (образец модуля объекта): свой объект компоненты, аренда сеанса
+		Отметить(Лог, CGТестСервер.ЗащищенныйРасчет(2) = 30, "processor self-check: licensed method runs");
+		Отметить(Лог, СтрНайти(CGТестСервер.ДругойСеансИзвлекает(), "лимит") > 0,
+			"processor self-check kept the session lease and took no extra slot");
+		Отметить(Лог, Не CGТестСервер.ПривилегированныйПослеПроверки(), "processor self-check leaves no privileged mode behind");
+		// Аренда пропала на сервере лицензий (как после истечения TTL), а параметр сеанса ещё хранит её
+		// идентификатор: проверка должна получить отказ сервера, а не довериться параметру сеанса
+		CGТестСервер.ОсвободитьАрендуВОбходКлиента();
+		Результат = CGТестСервер.ЗащищенныйРасчет(2);
+		Отметить(Лог, ТипЗнч(Результат) = Тип("Строка") И СтрНайти(Результат, "Нет действующей лицензии") > 0,
+			"processor self-check refuses when the license server no longer knows the lease");
+
 		CodeGuardСервер.ОсвободитьАренду();
 		Отметить(Лог, Не CodeGuardСервер.ПродлитьАренду(), "no lease after release");
+		Результат = CGТестСервер.ЗащищенныйРасчет(2);
+		Отметить(Лог, ТипЗнч(Результат) = Тип("Строка") И СтрНайти(Результат, "Нет действующей лицензии") > 0,
+			"processor self-check refuses after the session released the lease");
 		Отметить(Лог, CGТестСервер.ДругойСеансИзвлекает() = "", "after release another session gets the slot");
 		Отметить(Лог, CGТестСервер.ДругойСеансИзвлекает() = "", "default ReleaseOnDestroy returns the slot at the end of a call");
 		Отметить(Лог, CGТестСервер.ФайловCodeGuard() = ФайловДо, "nothing written to %TEMP%\CodeGuard");
@@ -526,7 +581,7 @@ try {
 
     Write-Host "Variant 'client': base created by samples\1c\deploy.ps1, component on the client, first-run activation form..."
     $ib = New-VariantBase "client" @((& $testClientModule $clientScenario), $testServerModule) (Get-AppHook "") @() "" -Deploy
-    Invoke-Scenario "client" $ib 21 $true
+    Invoke-Scenario "client" $ib 22 $true
     # Конфигурацию с чужими объектами (здесь — тестовые модули) скрипт развёртывания не меняет
     $refused = $false
     try { & (Join-Path $samples "deploy.ps1") -Connection "File=`"$ib`";" -Platform $Platform -Component (Join-Path $dist "CodeGuard.zip") | Out-Null }
@@ -537,13 +592,14 @@ try {
     Write-Host "Variant 'server': component on the 1C server, lease survives server calls..."
     $appModule = (Get-Sample "server\МодульУправляемогоПриложения.bsl").Replace("Процедура ПриНачалеРаботыСистемы()", "Процедура ПриНачалеРаботыСистемыОбразца()")
     $sessionParameters = @("АрендаCodeGuard", "ПродуктCodeGuard", "ИмяОбработкиCodeGuard")
-    $testServerSessionModule = @{ Name = "CGТестСервер"; Client = "false"; Server = "true"; Call = "true"; Text = ($testServer + $testServerSession) }
+    $testServerSessionModule = @{ Name = "CGТестСервер"; Client = "false"; Server = "true"; Call = "true"
+        Text = ($testServer + $testServerSession + "`r`n" + (Get-Sample "server\МодульОбъектаЗащищеннойОбработки.bsl")) }
     $ib = New-VariantBase "server" @(
         @{ Name = "CodeGuardСервер"; Client = "false"; Server = "true"; Call = "true"; Text = (Get-Sample "server\CodeGuardСервер.bsl") },
         @{ Name = "CodeGuardВызовСервера"; Client = "false"; Server = "true"; Call = "true"; Text = $serverCall },
         (& $testClientModule $serverScenario), $testServerSessionModule) `
         ($appModule + (Get-AppHook "ПриНачалеРаботыСистемыОбразца();")) $sessionParameters (Get-Sample "server\МодульСеанса.bsl")
-    Invoke-Scenario "server" $ib 12 $false
+    Invoke-Scenario "server" $ib 17 $false
     Remove-TestCert
 
     Write-Host "Variant 'hybrid': product on the 1C server, lease renewed and returned by the client..."
@@ -553,7 +609,7 @@ try {
         @{ Name = "CodeGuardГибридКлиент"; Client = "true"; Server = "false"; Call = "false"; Text = (Get-Sample "hybrid\CodeGuardГибридКлиент.bsl") },
         (& $testClientModule $hybridScenario), $testServerSessionModule) `
         ((Get-Sample "hybrid\МодульУправляемогоПриложения.bsl") + (Get-AppHook "")) $sessionParameters (Get-Sample "server\МодульСеанса.bsl")
-    Invoke-Scenario "hybrid" $ib 10 $true
+    Invoke-Scenario "hybrid" $ib 12 $true
 }
 finally {
     if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force }
